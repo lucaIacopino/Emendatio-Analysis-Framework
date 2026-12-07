@@ -2,19 +2,21 @@
 
 **Current version: v0.4**
 
-> **Templates used by the code:** `prompts/system.txt` (system prompt) and
-> `prompts/user.txt` (user message template). They must always match the
+> **Files used by the code:** `prompts/system.txt` (system prompt),
+> `prompts/user.txt` (user message template) and `prompts/formats.toml`
+> (per-format name and rules, D-30). The two templates must always match the
 > *System prompt* and *User message template* blocks below: when the prompt
-> changes, update this file (text + changelog + version), both templates, and
-> `version` in `config/default.toml` in the same commit.
+> changes, update this file (text + changelog + version), the affected files,
+> and `version` in `config/default.toml` in the same commit.
 
 Placeholders in `{curly_braces}` are filled by the software before each request
 (`llm/prompt.py`), by plain string replacement — not `str.format()`, because the
 JSON schema in the system prompt contains literal braces.
-- `{language}`, `{doc_format}`: from `[document]` in the configuration (later
-  overridable from the CLI with `--lang`, `--format`); `{doc_format}` is the
-  readable name (e.g. "Markdown") of the configured format code (e.g. `md`).
-- `{format_rules}`: selected from the table below according to the format code.
+- `{language}`: from `[document]` in the configuration (later overridable
+  from the CLI with `--lang`).
+- `{doc_format}`, `{format_rules}`: the `name` and `rules` of the configured
+  format code (`format` in `[document]`, later `--format`), read from
+  `prompts/formats.toml`.
 - `{max_suggestions}`: from `[prompt]` in the configuration.
 - `{previous_chunk_text}`, `{chunk_text}`: the context and target chunks.
 
@@ -104,15 +106,15 @@ OUTPUT SCHEMA
 
 ---
 
-## `{format_rules}` — one block per format
+## `{doc_format}` and `{format_rules}` — one entry per format
 
-| `--format` | `{doc_format}` | `{format_rules}` |
-|---|---|---|
-| `md` | `Markdown` | `- Leave Markdown syntax untouched: headings (#), emphasis (*, _), lists, links, images, block quotes, tables, inline code and code blocks. Never correct text inside code.` |
-| `txt` | `plain text` | `- The text has no markup. Preserve line breaks and spacing that are not errors.` |
-| `tex` (later) | `LaTeX` | `- Leave LaTeX commands, environments, labels, references, citations, comments (%) and math ($...$, \[...\], equation environments) untouched. Only correct the prose.` |
+The readable name and the rules of each format live **only** in
+`prompts/formats.toml` (single source of truth, D-30): one table per format
+code (`md`, `txt`, `tex`), with the keys `name` and `rules`. They are not
+repeated here, so that documentation and program cannot diverge.
 
-Adding a new format = adding a row here, no change to the rest of the prompt.
+Adding a new format = adding a table to `formats.toml`; no change to the
+templates or to the code.
 
 ---
 

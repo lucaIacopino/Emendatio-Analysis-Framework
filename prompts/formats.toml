@@ -1,0 +1,23 @@
+# Format-specific prompt data (D-11, D-30).
+#
+# One table per format code: the code is the value of `format` in
+# config/default.toml (later also --format from the CLI).
+#   name  -> replaces {doc_format}   in prompts/system.txt
+#   rules -> replaces {format_rules} in prompts/system.txt
+#
+# Adding a format = adding a table here; no code change needed.
+# Values use TOML literal strings ('...'): backslashes are kept as they are,
+# so LaTeX commands need no escaping. A literal string cannot contain a
+# single quote (').
+
+[md]
+name = "Markdown"
+rules = '- Leave Markdown syntax untouched: headings (#), emphasis (*, _), lists, links, images, block quotes, tables, inline code and code blocks. Never correct text inside code.'
+
+[txt]
+name = "plain text"
+rules = '- The text has no markup. Preserve line breaks and spacing that are not errors.'
+
+[tex]
+name = "LaTeX"
+rules = '- Leave LaTeX commands, environments, labels, references, citations, comments (%) and math ($...$, \[...\], equation environments) untouched. Only correct the prose.'
