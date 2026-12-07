@@ -71,6 +71,7 @@ Updated at every working session. Language: English.
 - **Q-04 — Local model choice:** policy fixed by D-23. Candidates (Ollama library, Oct 2026): **`qwen3.5:9b`** (~6.6 GB Q4, 201 languages, reasoning off by default in the small series) as primary; **`gemma4:e4b`** (Q4_K_M 6.6 GB / QAT 6.1 GB, different family) as second small model; **`gemma4:12b-it-qat`** (7.2 GB, likely partial CPU offload) as larger comparison; `qwen3.5:4b` (3.4 GB) as fallback if the 9B does not fit fully in VRAM. Newer families (qwen3.6/3.8, llama4, mistral-large/medium) have no variants that fit 8 GB. Exact tags and measurements to be recorded after setup. Sources: S-01 – S-04.
 - ~~**Q-07 — Error handling**~~ → resolved by D-25.
 - ~~**Q-08 — Provider interface**~~ → resolved by D-24.
+- **Q-09 — Where format and language come from at runtime (with C-03):** precedence for the format: `--format` → file extension → `config/default.toml`; for the language: `--lang` → `config/default.toml` (no reliable detection from the file). CLI values override the in-memory `config` dict, never the TOML file. Also: today `main.py` (extension) and `llm/` (`default.toml`) use two different sources for the format → to be unified into the single `config` dict. Proposal, to confirm when implementing C-03.
 - ~~**Q-06 — Source view vs. rendered view**~~ → resolved by D-20 (source internally, rendered on screen, phased).
 - ~~**Q-05 — Ambiguous spans**~~ → resolved by D-17 (sequential anchoring); `occurrence` field kept as a fallback idea if experiments show it is needed.
 
@@ -174,6 +175,9 @@ Notes that can become sections of the thesis.
 - Architecture diagram of step 3 produced (`step3_llm_flow.png` + Graphviz source `.dot`): who calls whom and in which order; `scripts/try_llm.py` orchestrates, only `llm/ollama_adapter.py` talks to Ollama. **Not added to the repo yet** (to be revisited when explaining the whole architecture).
 - `llm/prompt.py` skeleton (TODO-driven): template location from `__file__`, `fill_placeholders()`, `build_messages()`.
 - While filling the per-format tables, Luca noticed the text was duplicated between code and `prompt.md` → D-30: `prompts/formats.toml` (TOML literal strings, verified identical to the former table), `prompt.md` points to it.
+- `llm/prompt.py` completed: `fill_placeholders()` (exact replacement of `{name}`, values converted with `str()`), `build_messages()` in four steps — D1 read templates (`Path.read_text`, UTF-8), D2 collect values from `config` and `formats.toml`, D3 fill templates, D4 return `[{"role": "system", ...}, {"role": "user", ...}]`.
+- Verified: full messages correct for `md`; **no leftover placeholders** (regex `\{[a-z_]+\}` on both messages → `[]`); switching `format` to `tex` in the in-memory config yields `Format: LaTeX` and the LaTeX rules with single backslashes.
+- Open point Q-09 recorded (runtime source of format/language, to settle with C-03).
 
 ---
 
