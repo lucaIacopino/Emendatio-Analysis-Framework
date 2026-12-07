@@ -190,6 +190,7 @@ Notes that can become sections of the thesis.
   | clean | 2 | 0.00 s | 764 / 0.55 s | 19 / 0.46 s | 1.05 s |
 
   Findings: (1) **identical outputs across all three runs** of the error case → temperature 0 + fixed seed make the local setup reproducible; (2) **clean text correctly returns `has_errors: false` with an empty list** (no invented errors); (3) **generation dominates latency** (~38–41 tok/s; prompt reading < 0.6 s): cost grows with the number and length of suggestions, so clean chunks cost ~1 s and the 5-error chunk ~10 s; most output tokens are explanations → shorter explanations would directly reduce latency (prompt tuning candidate); (4) the ~15 s difference on the first call is the cold-start model load (Ollama unloads idle models after a few minutes) → experiments must discard or separate the first call (warm-up).
+- `scripts/try_llm.py` (step 3.7): runs both test cases from `config/default.toml` and prints raw answer, `thinking` and the timing breakdown; run with `python -m scripts.try_llm`. Cold-start run confirmed the hypothesis: **load 12.72 s** (prompt 0.78 s, output 392 tok in 9.87 s, total 23.41 s); outputs again identical to previous runs (4th identical run). **Step 3 closed.**
 
 ---
 
