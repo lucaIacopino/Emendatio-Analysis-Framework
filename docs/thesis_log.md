@@ -178,6 +178,18 @@ Notes that can become sections of the thesis.
 - `llm/prompt.py` completed: `fill_placeholders()` (exact replacement of `{name}`, values converted with `str()`), `build_messages()` in four steps — D1 read templates (`Path.read_text`, UTF-8), D2 collect values from `config` and `formats.toml`, D3 fill templates, D4 return `[{"role": "system", ...}, {"role": "user", ...}]`.
 - Verified: full messages correct for `md`; **no leftover placeholders** (regex `\{[a-z_]+\}` on both messages → `[]`); switching `format` to `tex` in the in-memory config yields `Format: LaTeX` and the LaTeX rules with single backslashes.
 - Open point Q-09 recorded (runtime source of format/language, to settle with C-03).
+- `llm/ollama_adapter.py` written: `chat_ollama(config, messages)` reads `[llm]` + `[llm.ollama]`, creates `Client(host, timeout)`, translates `timeout_s → timeout` and `reasoning → think`, builds `options` (temperature, seed, presence_penalty, num_ctx), calls `chat(..., format="json")` and returns the raw response.
+- **First end-to-end call** (prompt v0.4, `qwen3.5:9b`, temperature 0, seed 42, presence_penalty 0, think off, num_ctx 4096; example of `prompt.md`: context with 1 deliberate error, target with 5 errors): valid JSON, `has_errors: true`, **5/5 errors found, in order of appearance**; **all 5 `original` are exact and unique substrings of the target** (checked programmatically); **context error not reported**; `message.thinking` = `None` (think=False effective). Minor deviations: spans longer than minimal (e.g. "The experiments was conducted" instead of "experiments was"); "more faster" labelled `word_choice` instead of `grammar`; explanations one long sentence rather than short. **Prompt = 786 tokens** (system + user with a 2-sentence target) → `num_ctx` 4096 leaves ≈ 3,300 tokens for longer chunks, context and output. Output 392 tokens; total 25.5 s on the first call (model not loaded: cold start).
+- **Timing breakdown and reproducibility (same session, model already in VRAM, two consecutive runs):**
+
+  | Case | Run | Load | Prompt (tokens / time) | Output (tokens / time) | Total |
+  |---|---|---|---|---|---|
+  | 5 errors | 1 | 0.00 s | 786 / 0.24 s | 392 / 10.21 s | 10.47 s |
+  | 5 errors | 2 | 0.00 s | 786 / 0.59 s | 392 / 9.66 s | 10.26 s |
+  | clean | 1 | 0.00 s | 764 / 0.46 s | 19 / 0.46 s | 0.96 s |
+  | clean | 2 | 0.00 s | 764 / 0.55 s | 19 / 0.46 s | 1.05 s |
+
+  Findings: (1) **identical outputs across all three runs** of the error case → temperature 0 + fixed seed make the local setup reproducible; (2) **clean text correctly returns `has_errors: false` with an empty list** (no invented errors); (3) **generation dominates latency** (~38–41 tok/s; prompt reading < 0.6 s): cost grows with the number and length of suggestions, so clean chunks cost ~1 s and the 5-error chunk ~10 s; most output tokens are explanations → shorter explanations would directly reduce latency (prompt tuning candidate); (4) the ~15 s difference on the first call is the cold-start model load (Ollama unloads idle models after a few minutes) → experiments must discard or separate the first call (warm-up).
 
 ---
 
