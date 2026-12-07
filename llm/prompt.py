@@ -9,7 +9,7 @@ from pathlib import Path
 
 from llm.config import load_config
 
-# --- A. Where the prompt files live (DONE) ----------------------------------
+# --- A. Where the prompt files live -----------------------------------------
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 FORMATS_FILE = PROMPTS_DIR / "formats.toml"
 SYSTEM_TEMPLATE_FILE = PROMPTS_DIR / "system.txt"
@@ -23,7 +23,7 @@ def fill_placeholders(template: str, values: dict) -> str:
     Uses plain string replacement, not str.format(): the system prompt
     contains literal braces in the JSON schema.
     """
-    
+
     for name, value in values.items():
         template = template.replace(f"{{{name}}}", str(value))
     return template
@@ -39,7 +39,7 @@ def build_messages(config: dict, context: str, target: str) -> list[dict]:
     # D1: read the templates (text with {placeholders})
     system_template = SYSTEM_TEMPLATE_FILE.read_text(encoding="utf-8")
     user_template = USER_TEMPLATE_FILE.read_text(encoding="utf-8")
-    
+
     # D2: values for the system placeholders (config + formats.toml)
     format_code = config["document"]["format"]
     language = config["document"]["language"]
@@ -49,7 +49,7 @@ def build_messages(config: dict, context: str, target: str) -> list[dict]:
     format_entry = formats[format_code]
     doc_format = format_entry["name"]
     format_rules = format_entry["rules"]
-    
+
     # D3: fill the placeholders
     system_prompt = fill_placeholders(system_template, {
         "language": language,
@@ -61,7 +61,7 @@ def build_messages(config: dict, context: str, target: str) -> list[dict]:
         "previous_chunk_text": context,
         "chunk_text": target,
     })
-    
+
     # D4: chat messages, in order
     return [
         {"role": "system", "content": system_prompt},
