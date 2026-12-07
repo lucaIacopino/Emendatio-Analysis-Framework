@@ -1,7 +1,7 @@
-"""Manual smoke test of the llm/ layer (step 3).
+"""Manual smoke test of the llm/ layer.
 
-Sends the two test cases of prompts/prompt.md to the configured model and
-prints the raw answer, the thinking field and the token/timing figures.
+Sends the two test cases of prompts/prompt.md through analyze() and prints
+the validated result, the number of attempts and the token/timing figures.
 
 Run from the repository root:
     python -m scripts.try_llm
@@ -9,9 +9,8 @@ Run from the repository root:
 
 from pathlib import Path
 
+from llm.analyze import AnalysisError, analyze
 from llm.config import load_config
-from llm.ollama_adapter import chat_ollama
-from llm.prompt import build_messages
 
 CONFIG_FILE = Path(__file__).resolve().parent.parent / "config" / "default.toml"
 
@@ -29,11 +28,6 @@ CASES = {
 }
 
 
-def seconds(nanoseconds: int | None) -> float:
-    """Convert an Ollama duration (nanoseconds) to seconds."""
-    return (nanoseconds or 0) / 1e9
-
-
 def main() -> None:
     config = load_config(CONFIG_FILE)
     print(f"model: {config['llm']['ollama']['model']}"
@@ -41,18 +35,21 @@ def main() -> None:
           f" | format {config['document']['format']}\n")
 
     for name, (context, target) in CASES.items():
-        messages = build_messages(config, context, target)
-        response = chat_ollama(config, messages)
-
         print(f"########## {name} ##########")
-        print(response.message.content)
-        print(f"thinking: {response.message.thinking!r}  (must be None or '')")
-        print(f"load {seconds(response.load_duration):.2f}s"
-              f" | prompt {response.prompt_eval_count} tok"
-              f" in {seconds(response.prompt_eval_duration):.2f}s"
-              f" | output {response.eval_count} tok"
-              f" in {seconds(response.eval_duration):.2f}s"
-              f" | total {seconds(response.total_duration):.2f}s\n")
+        try:
+            analysis = analyze(config, context, target)
+        except AnalysisError as error:
+            print(f"FAILED: {error}\n")
+            continue
+
+        print(analysis.result.model_dump_json(indent=2))
+        print(f"attempts: {analysis.attempts}   problems: {analysis.problems or 'none'}")
+        last = analysis.replies[-1]
+        print(f"thinking: {last.thinking!r}  (must be None or '')")
+        m = last.metrics
+        print(f"load {m['load_s']:.2f}s | prompt {m['prompt_tokens']} tok in {m['prompt_s']:.2f}s"
+              f" | output {m['output_tokens']} tok in {m['output_s']:.2f}s"
+              f" | total {m['total_s']:.2f}s\n")
 
 
 if __name__ == "__main__":
