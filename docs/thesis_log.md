@@ -59,6 +59,7 @@ Updated at every working session. Language: English.
 | D-27 | 2026-10-26 | **Thinking disabled by default**, exposed as a configuration option (`think = false`). Thinking ON vs OFF kept as a possible evaluation dimension (does reasoning reduce invented errors / over-correction enough to justify ≈ 4× latency?). | First measurement: same correctness on a simple input at ≈ 4× cost; at ~33 tok/s that would mean ~30 s per chunk. | Accepted |
 | D-28 | 2026-10-26 | **Native Ollama API for local models**, via an Ollama-specific adapter behind the D-24 interface; an OpenAI adapter will be added for ChatGPT. Context size (`num_ctx`), thinking (`think=false`) and the output JSON schema are then passed **per request from our TOML config**, so no Modelfile or server-wide variable is needed (resolves 2.6). | The three settings we need are first-class in the native API (`options.num_ctx`, `think`, `format` with a JSON schema), while the OpenAI-compatible endpoint has no context-size parameter and unclear thinking control. D-24 makes a second adapter cheap. Partially revises D-02 (single OpenAI-compatible client). Sources: S-05, S-06, S-07, S-08. | Accepted (2026-10-26) |
 | D-29 | 2026-10-29 | **Configuration split into generic keys and per-provider sub-sections.** `[llm]` holds provider-neutral settings (provider, temperature, seed, presence_penalty, `reasoning`, timeout, retries); `[llm.<provider>]` holds what only that provider has (Ollama: host, model, `num_ctx`; OpenAI later: model, name of the API-key env variable). `[document]` and `[prompt]` are provider-independent. Each adapter translates generic keys into its API (e.g. `reasoning` → `think` for Ollama). | Switching provider = changing one key; the rest of the app never sees provider-specific names; all translation lives in one place. Refines D-21 and D-24 (raised by Luca). | Accepted |
+| D-30 | 2026-12-07 | **All prompt text lives in `prompts/`; code contains only logic (single source of truth).** The per-format readable name (`{doc_format}`) and rules (`{format_rules}`) move from a Python dictionary (duplicating the table in `prompt.md`) to a data file, `prompts/formats.toml`, read by `llm/prompt.py`; `prompt.md` points to it instead of repeating the table. Rejected alternatives: (A) dictionary in code + table in docs kept aligned by hand — the text exists twice and can diverge; (B) parsing the Markdown table of `prompt.md` — fragile (depends on human-oriented formatting) and mixes documentation with data. | One copy of every piece of prompt text; adding a format = editing a data file, no code change (strengthens D-11); TOML literal strings keep LaTeX backslashes without escaping; reuses `load_config`. Raised by Luca. | Accepted |
 
 ---
 
@@ -83,6 +84,7 @@ Updated at every working session. Language: English.
 | C-02 | Restructure the project into `core/`, `llm/`, `ui/` (D-07). | Luca | Done (2026-10-20): empty packages `core/`, `llm/`, `ui/` + `config/`, `tests/`; logic still in `main.py`, to be moved step by step |
 | C-03 | CLI: add `--format` (e.g. `md`, `txt`, later `tex`) and `--lang` options; their values feed the prompt (D-11). | Luca | To do |
 | C-04 | Add `docs/thesis_log.md` and `prompts/` to the repository so they are versioned with the code. | Luca | Done |
+| C-05 | Pin `pydantic` explicitly in `requirements.txt` when it is imported directly (step 4). | Luca | To do |
 
 ---
 
@@ -121,6 +123,8 @@ Notes that can become sections of the thesis.
 - **Why anchoring is done in software:** the LLM only returns text; it cannot see or edit the document as held by the application. The software must map each suggestion to a position (for highlighting, navigation and replacement) and must not trust the model output blindly.
 - **Evaluation plan (to define):** synthetic test texts with injected errors; metrics: precision/recall of detected errors, anchoring success rate, over-correction rate (changes to correct text), latency per chunk, effect of chunk length.
 - **Software engineering:** layered architecture (D-07), UI independence, testability.
+- **Separation of code and data in prompt engineering:** every piece of text sent to the model (system/user templates, per-format rules) lives in versioned files under `prompts/`, the code only assembles it (D-30); placeholders filled by exact string replacement because the prompt contains a literal JSON schema. Supports reproducibility: each experiment can record exactly which prompt files/version produced it.
+- **Configuration design:** layered TOML configuration with provider-neutral keys and per-provider sub-sections, translated by adapters (D-21, D-29); adapter pattern for LLM providers (D-24, D-28). Diagram: `step3_llm_flow.png` (kept outside the repo for now).
 
 ---
 
@@ -155,6 +159,21 @@ Notes that can become sections of the thesis.
 - 2026-10-22 — C-01 bug reproduced: inserting `Press [red] to start and close with [/b].` in the sample text makes the app crash at layout time with `MarkupError: closing tag '[/b]' does not match any open tag` (Textual 8.2.5, Python 3.14). Evidence of why user text must never be parsed as markup ("before" for the thesis).
 - 2026-10-22 — C-01 fixed and verified: the same line, plus `[1]`, `[/b]` and a Markdown link, are shown literally with no crash, for the built-in sample (md), a `.md` file and a `.txt` file ("after" screenshots).
 - Evidence stored in `docs/figures/` (`c01_before_markup_error.txt`, `c01_after_literal_text.png`). Naming convention for all figures: `<decision/change id>_<short description>`.
+
+### 2026-10-26 — Session 5 (Ollama setup)
+- Step 2 done: Ollama installed as a system service; `qwen3.5:9b` chosen and tested from the CLI (thinking ON vs OFF, VRAM check, power-mode note) — data in §4.
+- D-27 (thinking off by default) and D-28 (native Ollama API, context size and thinking per request from our config) accepted; technical sources S-01 – S-09 recorded (§7).
+
+### 2026-10-29 — Session 6 (step 3: configuration and templates)
+- `ollama` Python client 0.6.3 added to `requirements.txt` (pydantic arrives as its dependency; to be pinned explicitly when used directly in step 4).
+- `config/default.toml` created; structure revised after Luca's question on provider independence → D-29 (generic keys + `[llm.<provider>]` sub-sections, translation in the adapter).
+- `prompts/system.txt` and `prompts/user.txt` extracted from `prompt.md` (verified identical to the documented blocks); `prompt.md` states which files the code uses and the rule to keep them aligned.
+- `llm/config.py` — `load_config()` (tomllib, binary mode, `str | Path`, docstrings) done and tested.
+
+### 2026-12-07 — Session 7 (step 3.5: prompt construction)
+- Architecture diagram of step 3 produced (`step3_llm_flow.png` + Graphviz source `.dot`): who calls whom and in which order; `scripts/try_llm.py` orchestrates, only `llm/ollama_adapter.py` talks to Ollama. **Not added to the repo yet** (to be revisited when explaining the whole architecture).
+- `llm/prompt.py` skeleton (TODO-driven): template location from `__file__`, `fill_placeholders()`, `build_messages()`.
+- While filling the per-format tables, Luca noticed the text was duplicated between code and `prompt.md` → D-30: `prompts/formats.toml` (TOML literal strings, verified identical to the former table), `prompt.md` points to it.
 
 ---
 
