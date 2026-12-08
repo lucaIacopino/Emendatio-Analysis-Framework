@@ -62,6 +62,7 @@ Updated at every working session. Language: English.
 | D-30 | 2026-12-07 | **All prompt text lives in `prompts/`; code contains only logic (single source of truth).** The per-format readable name (`{doc_format}`) and rules (`{format_rules}`) move from a Python dictionary (duplicating the table in `prompt.md`) to a data file, `prompts/formats.toml`, read by `llm/prompt.py`; `prompt.md` points to it instead of repeating the table. Rejected alternatives: (A) dictionary in code + table in docs kept aligned by hand — the text exists twice and can diverge; (B) parsing the Markdown table of `prompt.md` — fragile (depends on human-oriented formatting) and mixes documentation with data. | One copy of every piece of prompt text; adding a format = editing a data file, no code change (strengthens D-11); TOML literal strings keep LaTeX backslashes without escaping; reuses `load_config`. Raised by Luca. | Accepted |
 | D-31 | 2026-12-07 | **Adapters return a provider-neutral `LLMReply`** (`content` = raw answer text, `thinking`, `metrics` = prompt/output tokens and load/prompt/output/total seconds) instead of the provider's own response object; the JSON schema of the answer is passed to the adapter as a parameter. Revises the "return the response unchanged" choice of step 3.6. | Without it, `analyze()` would need provider-specific code to read the text (`response.message.content` is Ollama's shape) and the figures for the run logs; the same schema serves every provider. | Accepted |
 | D-32 | 2026-12-07 | **Retry policy:** an answer is retried (up to `max_retries`) if it fails Pydantic validation or the coherence checks (`has_errors` vs list, more than `max_suggestions`, empty `original`). The first attempt uses the configured settings (temperature 0, seed); **retries use `retry_temperature` (0.3) and seed + attempt − 1**. All replies and the reason of every failed attempt are kept (`Analysis.replies`, `Analysis.problems`) for the run logs (D-22). | At temperature 0 decoding is greedy: repeating an identical request returns the identical answer, so a retry must change the sampling. The first attempt stays deterministic, preserving reproducibility; retries are recorded and measurable (retry rate per model). | Accepted |
+| D-33 | 2026-12-07 | **Anchoring implemented in `core/anchor.py`** (not in `llm/`): it works on the chunk text and the validated suggestions, with no knowledge of the model or provider. Outcomes: `exact` (unique occurrence), `sequential` (several occurrences → first after the cursor, D-17), `out_of_order` (only before the cursor), `fuzzy` (no exact occurrence; best window of the same length with `difflib` similarity ≥ `fuzzy_threshold`, default 0.85, configurable in `[anchoring]`), `not_found`. The cursor never moves backwards. A unique match is `exact` even if it breaks the order, so **order compliance is measured separately** (positions not increasing). | Anchoring is text processing: it belongs to the core, is reused by the UI (highlighting, replacement) and by the evaluation scripts (anchoring rate per model), and is a pure function → unit-testable. | Accepted |
 
 ---
 
@@ -89,6 +90,7 @@ Updated at every working session. Language: English.
 | C-03 | CLI: add `--format` (e.g. `md`, `txt`, later `tex`) and `--lang` options; their values feed the prompt (D-11). | Luca | To do |
 | C-04 | Add `docs/thesis_log.md` and `prompts/` to the repository so they are versioned with the code. | Luca | Done |
 | C-05 | Pin `pydantic` explicitly in `requirements.txt` when it is imported directly (step 4). | Luca | Done (2026-12-07): `pydantic==2.14.1` |
+| C-07 | Add `pytest` (with its version) to the dependencies — test-only tool. | Luca | Done (2026-12-08): `pytest==9.2.0` |
 | C-06 | Handle provider/connection failures in `analyze()` (server down, model missing, timeout) with a clear message instead of a traceback (D-25). | Luca | To do |
 
 ---
@@ -205,6 +207,15 @@ Notes that can become sections of the thesis.
 - **Run through `analyze()` with the schema-constrained output** (`format=` Pydantic JSON schema): both cases valid at the first attempt (`attempts: 1`, no problems), thinking `None`; the error-case answer is **identical to the four unconstrained runs** (constraining the output did not change content at temperature 0). Cold start again ≈ 13 s (load 13.14 s, total 23.65 s); clean case 1.05 s.
 - **Ollama stopped** (`systemctl stop ollama`): the library raises Python's built-in `ConnectionError` ("Failed to connect to Ollama…") from `client.chat`; it propagates through `analyze()` as a traceback (not retried — correct, an immediate retry cannot help). → C-06 will catch it and turn it into a clear `AnalysisError` message.
 - `pydantic==2.14.1` pinned in `requirements.txt` (C-05).
+
+### 2026-12-07 — Session 7, continued (step 5: anchoring — code written)
+- `core/anchor.py`: `find_all()`, `fuzzy_find()`, `anchor_suggestions(chunk, suggestions, fuzzy_threshold)` → list of `Anchor(suggestion, outcome, start, end, score)` (D-33).
+- **First unit tests of the project** written (`tests/test_anchor.py`, pytest, 7 tests: every outcome + the real answer of `qwen3.5:9b` on the prompt.md example, 5/5 `exact`); `pytest.ini` sets `pythonpath = .` so that `pytest` finds the `core`/`llm` packages from the repository root (without it, collection fails with an import error).
+- `config/default.toml`: new section `[anchoring]` with `fuzzy_threshold = 0.85`. `scripts/try_llm.py` prints the anchor (outcome, score, span) of every suggestion.
+
+### 2026-12-08 — Session 8 (step 5: verified on the laptop)
+- `pytest` (9.2.0, Python 3.14.4): **7/7 tests passed** on the laptop; `pytest==9.2.0` added to `requirements.txt` (C-07).
+- `python -m scripts.try_llm` with the real model: same answer as in all previous runs; **all 5 suggestions anchored `exact`**, at the same positions as in the unit test ([0:29], [30:46], [48:65], [71:94], [95:109]); clean case unchanged. Cold start again ≈ 13 s (load 13.36 s, total 24.05 s). **Step 5 closed.**
 
 ---
 
