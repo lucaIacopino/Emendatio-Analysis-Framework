@@ -218,6 +218,7 @@ Notes that can become sections of the thesis.
 - `pytest` (9.2.0, Python 3.14.4): **7/7 tests passed** on the laptop; `pytest==9.2.0` added to `requirements.txt` (C-07).
 - `python -m scripts.try_llm` with the real model: same answer as in all previous runs; **all 5 suggestions anchored `exact`**, at the same positions as in the unit test ([0:29], [30:46], [48:65], [71:94], [95:109]); clean case unchanged. Cold start again ≈ 13 s (load 13.36 s, total 24.05 s). **Step 5 closed.**
 - Step 6 (run logging, D-34): `evaluation/runlog.py` + `tests/test_runlog.py` (3 tests: success record complete, failure record keeps the attempts, one line per call) → **10/10 tests** offline; `scripts/try_llm.py` writes every call to `runs/` (label `smoke`) and prints the log path; `AnalysisError` extended with `replies` and `problems`.
+- Verified on the laptop: **10/10 tests**; real run written to `runs/2026-12-08_154256_smoke.jsonl` (2 records). Same answer, 5/5 `exact` anchors, cold start ≈ 13 s (load 13.21 s). From now on every experiment produces its data automatically. **Step 6 closed → `llm/` layer (steps 3–6) complete**, except C-06 (connection errors) and the OpenAI adapter.
 
 ---
 
