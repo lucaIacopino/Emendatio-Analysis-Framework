@@ -2,7 +2,8 @@
 
 Sends the two test cases of prompts/prompt.md through analyze() and prints
 the validated result, where each suggestion is anchored in the target,
-the number of attempts and the token/timing figures.
+the number of attempts and the token/timing figures. Every call is also
+written to runs/ (D-22).
 
 Run from the repository root:
     python -m scripts.try_llm
@@ -11,6 +12,7 @@ Run from the repository root:
 from pathlib import Path
 
 from core.anchor import anchor_suggestions
+from evaluation.runlog import RunLogger
 from llm.analyze import AnalysisError, analyze
 from llm.config import load_config
 
@@ -32,6 +34,7 @@ CASES = {
 
 def main() -> None:
     config = load_config(CONFIG_FILE)
+    logger = RunLogger(config, label="smoke")
     print(f"model: {config['llm']['ollama']['model']}"
           f" | prompt {config['prompt']['version']}"
           f" | format {config['document']['format']}\n")
@@ -41,12 +44,14 @@ def main() -> None:
         try:
             analysis = analyze(config, context, target)
         except AnalysisError as error:
+            logger.log(context, target, error=error, case=name)
             print(f"FAILED: {error}\n")
             continue
 
         print(analysis.result.model_dump_json(indent=2))
         anchors = anchor_suggestions(target, analysis.result.suggestions,
                                      config["anchoring"]["fuzzy_threshold"])
+        logger.log(context, target, analysis=analysis, anchors=anchors, case=name)
         for a in anchors:
             where = f"[{a.start}:{a.end}] {target[a.start:a.end]!r}" if a.start is not None else "-"
             print(f"  anchor {a.outcome:<12} score {a.score:.2f}  {where}")
@@ -57,6 +62,8 @@ def main() -> None:
         print(f"load {m['load_s']:.2f}s | prompt {m['prompt_tokens']} tok in {m['prompt_s']:.2f}s"
               f" | output {m['output_tokens']} tok in {m['output_s']:.2f}s"
               f" | total {m['total_s']:.2f}s\n")
+
+    print(f"run log: {logger.path}")
 
 
 if __name__ == "__main__":
