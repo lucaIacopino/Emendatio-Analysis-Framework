@@ -1,7 +1,8 @@
-"""Manual smoke test of the llm/ layer.
+"""Manual smoke test of the llm/ layer and of anchoring.
 
 Sends the two test cases of prompts/prompt.md through analyze() and prints
-the validated result, the number of attempts and the token/timing figures.
+the validated result, where each suggestion is anchored in the target,
+the number of attempts and the token/timing figures.
 
 Run from the repository root:
     python -m scripts.try_llm
@@ -9,6 +10,7 @@ Run from the repository root:
 
 from pathlib import Path
 
+from core.anchor import anchor_suggestions
 from llm.analyze import AnalysisError, analyze
 from llm.config import load_config
 
@@ -43,6 +45,11 @@ def main() -> None:
             continue
 
         print(analysis.result.model_dump_json(indent=2))
+        anchors = anchor_suggestions(target, analysis.result.suggestions,
+                                     config["anchoring"]["fuzzy_threshold"])
+        for a in anchors:
+            where = f"[{a.start}:{a.end}] {target[a.start:a.end]!r}" if a.start is not None else "-"
+            print(f"  anchor {a.outcome:<12} score {a.score:.2f}  {where}")
         print(f"attempts: {analysis.attempts}   problems: {analysis.problems or 'none'}")
         last = analysis.replies[-1]
         print(f"thinking: {last.thinking!r}  (must be None or '')")
