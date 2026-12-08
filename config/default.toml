@@ -25,6 +25,9 @@ num_ctx = 4096               # context window in tokens (Ollama default)
 language = "English"         # language of the text to proofread (--lang)
 format = "md"                # "md" | "txt" | later "tex" (--format)
 
+[anchoring]
+fuzzy_threshold = 0.85        # min similarity (0-1) to accept an approximate match (D-06, D-17)
+
 [prompt]
 version = "v0.4"             # recorded in every experiment log (D-22)
 max_suggestions = 5          # cap on suggestions per chunk
