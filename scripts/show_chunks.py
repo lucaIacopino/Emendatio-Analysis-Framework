@@ -1,0 +1,35 @@
+"""Show how a document is split into chunks (D-26), without calling the LLM.
+
+Run from the repository root:
+    python -m scripts.show_chunks samples/solar_system.md
+    python -m scripts.show_chunks my_text.md --min 20 --max 80
+"""
+
+import argparse
+from pathlib import Path
+
+from core.chunking import chunk_document
+from llm.config import load_config
+
+CONFIG_FILE = Path(__file__).resolve().parent.parent / "config" / "default.toml"
+
+
+def main() -> None:
+    config = load_config(CONFIG_FILE)["chunking"]
+    parser = argparse.ArgumentParser(description="Show the chunks of a document.")
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--min", type=int, default=config["min_words"], dest="min_words")
+    parser.add_argument("--max", type=int, default=config["max_words"], dest="max_words")
+    args = parser.parse_args()
+
+    source = args.file.read_text(encoding="utf-8")
+    chunks = chunk_document(source, args.min_words, args.max_words)
+    print(f"{args.file}: {len(chunks)} chunks (min {args.min_words}, max {args.max_words} words)\n")
+    for c in chunks:
+        print(f"===== chunk {c.id} | {c.kind} | {c.words} words | [{c.start}:{c.end}]")
+        print(c.text)
+        print()
+
+
+if __name__ == "__main__":
+    main()
