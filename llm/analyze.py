@@ -21,7 +21,17 @@ ADAPTERS = {
 
 
 class AnalysisError(Exception):
-    """No usable answer after all attempts (or a configuration problem)."""
+    """No usable answer after all attempts (or a configuration problem).
+
+    Keeps the replies and the problems of the failed attempts, so that
+    they can still be written to the experiment log (D-22).
+    """
+
+    def __init__(self, message: str, replies: list[LLMReply] | None = None,
+                 problems: list[str] | None = None):
+        super().__init__(message)
+        self.replies = replies or []
+        self.problems = problems or []
 
 
 @dataclass
@@ -100,4 +110,4 @@ def analyze(config: dict, context: str, target: str) -> Analysis:
                         replies=replies, problems=problems)
 
     raise AnalysisError(f"no usable answer after {max_attempts} attempts: "
-                        + "; ".join(problems))
+                        + "; ".join(problems), replies, problems)
