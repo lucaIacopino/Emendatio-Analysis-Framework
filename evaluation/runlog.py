@@ -1,0 +1,84 @@
+"""Experiment logging (see D-22).
+
+One JSON object per analyzed chunk, one line each (JSON Lines), in a file
+under runs/. Every record is self-contained: it says which code, prompt,
+model and settings produced it, what was sent, what came back (every
+attempt, raw), the validated result and where each suggestion was
+anchored. The thesis metrics are computed later from these files only.
+"""
+
+import dataclasses
+import hashlib
+import json
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+from core.anchor import Anchor
+from llm.analyze import Analysis, AnalysisError
+
+REPO_DIR = Path(__file__).resolve().parent.parent
+RUNS_DIR = REPO_DIR / "runs"
+PROMPT_FILES = ["system.txt", "user.txt", "formats.toml"]
+
+
+def git_commit() -> str:
+    """Current commit of the repository (+ '-dirty' if there are local changes)."""
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_DIR,
+                                capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=REPO_DIR,
+                               capture_output=True, text=True, check=True).stdout.strip()
+        return commit + ("-dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def prompt_fingerprint() -> str:
+    """Short hash of the prompt files: changes whenever any prompt text changes."""
+    digest = hashlib.sha256()
+    for name in PROMPT_FILES:
+        digest.update((REPO_DIR / "prompts" / name).read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def anchor_record(index: int, anchor: Anchor) -> dict:
+    """Anchoring outcome of the suggestion at position `index` of the result."""
+    return {"suggestion": index, "outcome": anchor.outcome,
+            "start": anchor.start, "end": anchor.end, "score": round(anchor.score, 4)}
+
+
+class RunLogger:
+    """Appends one record per analyzed chunk to runs/<timestamp>_<label>.jsonl."""
+
+    def __init__(self, config: dict, label: str = "run", runs_dir: Path = RUNS_DIR):
+        started = datetime.now()
+        runs_dir.mkdir(parents=True, exist_ok=True)
+        self.path = runs_dir / f"{started:%Y-%m-%d_%H%M%S}_{label}.jsonl"
+        # Same for every record of this run: computed once.
+        self.header = {
+            "run": self.path.stem,
+            "git_commit": git_commit(),
+            "prompt_version": config["prompt"]["version"],
+            "prompt_hash": prompt_fingerprint(),
+            "config": config,          # contains no secrets by design (D-21)
+        }
+
+    def log(self, context: str, target: str, analysis: Analysis | None = None,
+            anchors: list[Anchor] | None = None, error: AnalysisError | None = None,
+            case: str = "") -> None:
+        """Write the record of one chunk: pass `analysis` (+ `anchors`) or `error`."""
+        source = analysis if analysis is not None else error
+        record = {
+            **self.header,
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "case": case,
+            "input": {"context": context, "target": target},
+            "attempts": [dataclasses.asdict(r) for r in (source.replies if source else [])],
+            "problems": source.problems if source else [],
+            "result": analysis.result.model_dump() if analysis else None,
+            "anchors": [anchor_record(i, a) for i, a in enumerate(anchors or [])],
+            "error": str(error) if error else None,
+        }
+        with self.path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
