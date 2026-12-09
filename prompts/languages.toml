@@ -1,0 +1,15 @@
+# Language codes accepted by --lang (D-40), aspell-style.
+# code = name written in the prompt ({language}).
+# Any other value of --lang is passed to the model as a free-text name.
+# List them with: python main.py --list-languages
+
+en = "English"
+en_US = "American English"
+en_GB = "British English"
+it = "Italian"
+fr = "French"
+de = "German"
+es = "Spanish"
+pt = "Portuguese"
+pt_BR = "Brazilian Portuguese"
+nl = "Dutch"
