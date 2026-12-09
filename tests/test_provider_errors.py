@@ -111,3 +111,41 @@ def test_an_unexpected_error_does_not_close_the_app():
         assert states == ["clean", "error", "clean"]
         assert "unexpected error: KeyError" in app.document.chunks[1].error
     run_app(fails_on("Second", KeyError("bug")), check)
+
+
+def test_details_pane_explains_how_to_restart_after_a_stop():
+    """The notification disappears after a while; the details pane keeps saying
+    what happened and that Ctrl+R restarts the analysis once the problem is solved."""
+    state = {"down": True}
+
+    def analyzer(context, target):
+        if state["down"]:
+            raise ProviderError("cannot reach Ollama at http://localhost:11434", "unreachable")
+        return AnalysisResult(has_errors=False, suggestions=[]), []
+
+    async def main():
+        document = Document(SOURCE, chunk_document(SOURCE, min_words=1, max_words=200))
+        app = EmendatioApp(document, "md", "t.md", "m", analyzer=analyzer)
+        async with app.run_test(size=(120, 36)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            details = lambda: str(app.query_one("#details").render())
+            assert "Ctrl+R" in details() and "Ollama started again" in details()   # failed chunk
+            await pilot.press("down")                                            # a pending one
+            await pilot.pause()
+            assert "cannot reach Ollama" in details() and "Ctrl+R" in details()
+            state["down"] = False                                                # Ollama is back
+            await pilot.press("ctrl+r")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.stopped_reason is None and "Ctrl+R" not in details()
+            assert [c.state for c in document.chunks] == ["clean", "clean", "clean"]
+    asyncio.run(main())
+
+
+def test_details_pane_offers_a_retry_for_a_single_failed_chunk():
+    def check(app, states):
+        app.set_active(1)
+        assert "try this chunk again" in str(app.query_one("#details").render())
+    run_app(fails_on("Second", ProviderError("no answer from m within 120 s", "timeout")),
+            check)

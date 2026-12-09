@@ -244,6 +244,7 @@ class EmendatioApp(App):
         self.saved_text = document.source   # text of the last save (D-49)
         self.queue: set[int] = set()        # chunks waiting for the analysis worker
         self.toolbar_width: int | None = None   # width of the toolbar on one row (C-10)
+        self.stopped_reason: str | None = None  # why the queue stopped (server down, ...)
         self.analysis_running = False
 
     # --- layout ------------------------------------------------------------
@@ -529,7 +530,9 @@ class EmendatioApp(App):
     def hints(self) -> str:
         """What the user can do now (D-44): shown under every suggestion."""
         if self.current is None or self.current not in self.document.suggestions:
-            return ("n next pending · ↑↓ other chunks · PgUp/PgDn scroll · "
+            retry = "^r re-analyze · " if self.document.chunks[self.active].state == "error" \
+                or self.stopped_reason else ""
+            return (f"{retry}n next pending · ↑↓ other chunks · PgUp/PgDn scroll · "
                     "click an underlined word")
         s = self.document.suggestions[self.current]
         if s.state == "pending" and self.document.blocked_by(s.id):
@@ -567,6 +570,14 @@ class EmendatioApp(App):
                 "error": f"Analysis failed: {item.error}",
             }
             text = Text(lines.get(item.state, "All suggestions of this chunk are decided."))
+            if self.stopped_reason and item.state in ("pending", "error"):
+                if item.state == "pending":
+                    text.append(f"\nThe analysis stopped: {self.stopped_reason}.")
+                text.append("\nWhen it is solved (e.g. Ollama started again), "
+                            "press Ctrl+R or click Re-analyze.", style="bold")
+            elif item.state == "error":
+                text.append("\nPress Ctrl+R or click Re-analyze to try this chunk again.",
+                            style="bold")
             text.append("\nWhat you can do: " + self.hints(), style="italic")
             details.update(text)
             return
@@ -611,6 +622,7 @@ class EmendatioApp(App):
         """
         self.queue.update(indexes)
         if self.queue and not self.analysis_running:
+            self.stopped_reason = None                # a new attempt: the reason is old news
             self.analysis_running = True
             self.analyze_all()
         self.refresh_status()
@@ -675,10 +687,12 @@ class EmendatioApp(App):
         self.refresh_chunk(index)
 
     def _stop_analysis(self, index: int, message: str) -> None:
+        self.stopped_reason = message                 # also shown in the details pane
         self._fail_chunk(index, message)
         self.queue.clear()                            # Ctrl+R asks again later
         self.analysis_running = False
         self.refresh_status()
+        self.show_details()
         self.notify(f"Analysis stopped: {message}. Fix it, then Ctrl+R retries.",
                     severity="error", timeout=15)
 
