@@ -4,6 +4,7 @@ Reads the command line, loads the configuration, resolves format and
 language (D-39, D-40), splits the document into chunks and starts the UI.
 
     python main.py -f thesis.md [--format md|txt|tex] [--lang it|English|...]
+    python main.py -f thesis.md --no-analyze      (interface only, no model)
     python main.py --list-languages
 """
 
@@ -11,12 +12,15 @@ import argparse
 import sys
 from pathlib import Path
 
+from core.anchor import anchor_suggestions
 from core.chunking import chunk_document
 from core.document import Document
 from core.options import (OptionError, format_language_table, resolve_format,
                           resolve_language)
+from evaluation.runlog import RunLogger
+from llm.analyze import AnalysisError, analyze
 from llm.config import load_config
-from ui.app import EmendatioApp
+from ui.app import Analyzer, EmendatioApp
 
 REPO_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = REPO_DIR / "config" / "default.toml"
@@ -58,7 +62,26 @@ def parse_args() -> argparse.Namespace:
                         "or a name (default: from config/default.toml)")
     parser.add_argument("--list-languages", action="store_true",
                         help="print the accepted language codes and exit")
+    parser.add_argument("--no-analyze", action="store_true",
+                        help="open the interface without calling the model")
     return parser.parse_args()
+
+
+def make_analyzer(config: dict, logger: RunLogger) -> Analyzer:
+    """analyze() + anchoring + run log, as one function for the UI (U2)."""
+    threshold = config["anchoring"]["fuzzy_threshold"]
+
+    def analyzer(context: str, target: str):
+        try:
+            analysis = analyze(config, context, target)
+        except AnalysisError as error:
+            logger.log(context, target, error=error, case="app")
+            raise
+        anchors = anchor_suggestions(target, analysis.result.suggestions, threshold)
+        logger.log(context, target, analysis=analysis, anchors=anchors, case="app")
+        return analysis.result, anchors
+
+    return analyzer
 
 
 def main() -> int:
@@ -97,7 +120,12 @@ def main() -> int:
                             config["chunking"]["max_words"])
     document = Document(source, chunks)
     model = config["llm"][config["llm"]["provider"]]["model"]
-    EmendatioApp(document, doc_format, file_label, f"{model} · {language}").run()
+    analyzer = None
+    if not args.no_analyze:
+        label = args.file.stem if args.file is not None else "sample"
+        analyzer = make_analyzer(config, RunLogger(config, label=label))
+    EmendatioApp(document, doc_format, file_label, f"{model} · {language}",
+                 analyzer=analyzer).run()
     return 0
 
 

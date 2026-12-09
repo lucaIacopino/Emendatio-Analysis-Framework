@@ -1,4 +1,4 @@
-"""Textual user interface (step U1: layout and navigation, no LLM yet).
+"""Textual user interface (U1: layout and navigation; U2: background analysis).
 
 Layout (D-09, D-15, D-41):
 - header: file, model, counters;
@@ -9,14 +9,26 @@ Layout (D-09, D-15, D-41):
 - footer: key bindings.
 
 The app shows a core.document.Document; it never changes the text itself.
+The analysis runs in a background thread, one chunk at a time from the top
+(U2): the interface stays usable and is updated after every chunk. The app
+does not know the LLM: it receives an `analyzer(context, target)` function
+that returns (result, anchors) or raises AnalysisError.
 """
 
+from typing import Callable
+
+from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Footer, Header, Label, ListItem, ListView, Static
 
+from core.anchor import Anchor
 from core.document import ChunkItem, Document
+from llm.analyze import AnalysisError
+from llm.schema import AnalysisResult
 from ui.render import render_source
+
+Analyzer = Callable[[str, str], tuple[AnalysisResult, list[Anchor]]]
 
 STATE_SYMBOLS = {
     "pending": "○", "analyzing": "…", "clean": "✓", "reviewed": "✓",
@@ -59,6 +71,12 @@ class EmendatioApp(App):
     .chunk.code { color: $text-muted; }
     .chunk.active { background: $boost; }
     #details { height: 7; border: round $primary-darken-2; padding: 0 1; }
+    /* chunk states in the sidebar (basic colours; style review after U3) */
+    #sidebar .analyzing { color: $warning; }
+    #sidebar .has_suggestions { color: $accent; text-style: bold; }
+    #sidebar .clean, #sidebar .reviewed { color: $success; }
+    #sidebar .error { color: $error; }
+    #sidebar .skipped { color: $text-muted; }
     """
     BINDINGS = [(key, action, label.strip("◀▶ ")) for _, label, key, action in TOOLBAR] + [
         ("down,j", "chunk(1)", "Next chunk"),
@@ -67,11 +85,12 @@ class EmendatioApp(App):
     ]
 
     def __init__(self, document: Document, doc_format: str, file_label: str,
-                 model_label: str):
+                 model_label: str, analyzer: Analyzer | None = None):
         super().__init__()
         self.document = document
         self.doc_format = doc_format
-        self.sub_title = f"{file_label} · {doc_format} · {model_label}"
+        self.analyzer = analyzer            # None: no analysis (UI only)
+        self.base_title = f"{file_label} · {doc_format} · {model_label}"
         self.active = 0
 
     # --- layout ------------------------------------------------------------
@@ -81,7 +100,8 @@ class EmendatioApp(App):
             for button_id, label, key, _ in TOOLBAR:
                 yield Button(f"{label} ({key})", id=button_id, compact=True)
         with Horizontal(id="body"):
-            yield ListView(*[ListItem(Label(chunk_label(i, c, self.document)))
+            yield ListView(*[ListItem(Label(chunk_label(i, c, self.document)),
+                                      id=f"side-{i}", classes=c.state)
                              for i, c in enumerate(self.document.chunks)],
                            id="sidebar")
             with VerticalScroll(id="original", classes="pane"):
@@ -103,6 +123,9 @@ class EmendatioApp(App):
         if self.document.chunks:
             self.set_active(0)
         self.query_one("#sidebar").focus()      # arrow keys move between chunks
+        self.refresh_status()
+        if self.analyzer is not None:
+            self.analyze_all()
 
     # --- active chunk ---------------------------------------------------------
     def set_active(self, index: int) -> None:
@@ -115,6 +138,7 @@ class EmendatioApp(App):
             widget.add_class("active")
             widget.parent.scroll_to_widget(widget, top=True, animate=False)
         self.active = index
+        self.show_details()
         sidebar = self.query_one("#sidebar", ListView)
         if sidebar.index != index:
             sidebar.index = index
@@ -125,6 +149,85 @@ class EmendatioApp(App):
     def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
         if event.list_view.index is not None and event.list_view.index != self.active:
             self.set_active(event.list_view.index)
+
+    # --- status and refresh ---------------------------------------------------
+    def refresh_status(self) -> None:
+        """Counters in the header (sub-title)."""
+        text_chunks = [c for c in self.document.chunks if c.chunk.kind == "text"]
+        done = sum(1 for c in text_chunks if c.state not in ("pending", "analyzing"))
+        summary = self.document.summary()
+        parts = [self.base_title, f"analyzed {done}/{len(text_chunks)}",
+                 f"{summary['suggestions_pending']} pending"]
+        if summary["stale"]:
+            parts.append(f"{summary['stale']} stale")
+        if summary.get("error"):
+            parts.append(f"{summary['error']} failed")
+        self.sub_title = " · ".join(parts)
+
+    def refresh_chunk(self, index: int) -> None:
+        """Redraw everything that depends on chunk `index`."""
+        item = self.document.chunks[index]
+        side = self.query_one(f"#side-{index}", ListItem)
+        side.set_classes(item.state)
+        side.query_one(Label).update(chunk_label(index, item, self.document))
+        self.query_one(f"#corr-{index}", Static).update(
+            render_source(self.document.chunk_text(index), self.doc_format))
+        if index == self.active:
+            self.show_details()
+        self.refresh_status()
+
+    def show_details(self) -> None:
+        """Details pane for the active chunk (full suggestion view in U3)."""
+        item = self.document.chunks[self.active]
+        lines = {
+            "pending": "Not analyzed yet.",
+            "analyzing": "Analyzing…",
+            "clean": "No errors found in this chunk.",
+            "skipped": "Code block: not sent to the model.",
+            "error": f"Analysis failed: {item.error}",
+        }
+        if item.state in lines:
+            text = lines[item.state]
+        else:
+            suggestions = [self.document.suggestions[s] for s in item.suggestion_ids]
+            text = "\n".join(f"• {s.suggestion.original!r} → {s.suggestion.replacement!r}"
+                             f"  [{s.suggestion.category}]" for s in suggestions)
+        self.query_one("#details", Static).update(text)
+
+    # --- background analysis (U2) ------------------------------------------------
+    @work(thread=True, exclusive=True, group="analysis")
+    def analyze_all(self) -> None:
+        """Analyze every pending text chunk, top-down, one at a time."""
+        for index, item in enumerate(self.document.chunks):
+            if item.state != "pending":
+                continue
+            context = self.call_from_thread(self._start_chunk, index)
+            try:
+                result, anchors = self.analyzer(context, item.chunk.text)
+            except AnalysisError as error:
+                self.call_from_thread(self._fail_chunk, index, str(error))
+                continue
+            except ConnectionError as error:          # model server down: stop (C-06 in U6)
+                self.call_from_thread(self._fail_chunk, index, str(error))
+                self.call_from_thread(self.notify, "Analysis stopped: model server "
+                                      "not reachable.", severity="error", timeout=10)
+                return
+            self.call_from_thread(self._finish_chunk, index, result, anchors, context)
+
+    # These run on the UI thread (called with call_from_thread).
+    def _start_chunk(self, index: int) -> str:
+        self.document.set_analyzing(index)
+        self.refresh_chunk(index)
+        return self.document.context_for(index)     # context as it is *now* (D-12)
+
+    def _finish_chunk(self, index: int, result: AnalysisResult,
+                      anchors: list[Anchor], context: str) -> None:
+        self.document.set_analysis(index, result, anchors, context)
+        self.refresh_chunk(index)
+
+    def _fail_chunk(self, index: int, message: str) -> None:
+        self.document.set_error(index, message)
+        self.refresh_chunk(index)
 
     # --- commands (buttons and keys share the same actions) -----------------
     def on_button_pressed(self, event: Button.Pressed) -> None:

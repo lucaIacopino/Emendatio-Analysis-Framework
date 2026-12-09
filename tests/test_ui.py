@@ -79,3 +79,73 @@ def test_every_toolbar_button_has_a_key_and_the_same_action():
         await pilot.pause()
         assert len(app._notifications) == 2              # same action, twice
     run(check)
+
+
+# --- U2: background analysis with a fake analyzer (no model) ---------------------
+import time
+
+from core.anchor import anchor_suggestions
+from llm.analyze import AnalysisError
+from llm.schema import AnalysisResult, Suggestion
+
+
+def fake_analyzer(calls):
+    """Finds 'paragraph' in every target, fails on 'Second', records the contexts."""
+    def analyzer(context, target):
+        calls.append((context, target))
+        time.sleep(0.05)                                  # like a (very fast) model
+        if "Second" in target:
+            raise AnalysisError("invalid answer")
+        found = [Suggestion(original="paragraph", replacement="section", category="word_choice",
+                            severity="style", explanation="test")] if "paragraph" in target else []
+        result = AnalysisResult(has_errors=bool(found), suggestions=found)
+        return result, anchor_suggestions(target, found)
+    return analyzer
+
+
+def test_background_analysis_updates_states_and_keeps_order():
+    calls = []
+
+    async def main():
+        document = Document(SOURCE, chunk_document(SOURCE, min_words=1, max_words=200))
+        app = EmendatioApp(document, "md", "t.md", "m", analyzer=fake_analyzer(calls))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            states = [c.state for c in document.chunks]
+            assert states == ["clean", "has_suggestions", "skipped", "error"]
+            assert app.query_one("#side-1").has_class("has_suggestions")
+            assert "analyzed 3/3" in app.sub_title and "1 failed" in app.sub_title
+            # chunks analyzed top-down, code skipped, context = previous text chunk
+            assert [t.split()[0] for _, t in calls] == ["#", "First", "Second"]
+            assert calls[1][0] == "# Title" and calls[2][0].startswith("First")
+    asyncio.run(main())
+
+
+def test_interface_stays_usable_during_the_analysis():
+    calls = []
+
+    async def main():
+        document = Document(SOURCE, chunk_document(SOURCE, min_words=1, max_words=200))
+        app = EmendatioApp(document, "md", "t.md", "m", analyzer=fake_analyzer(calls))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("down", "down")             # while the worker runs
+            await pilot.pause()
+            assert app.active == 2
+            await app.workers.wait_for_complete()
+    asyncio.run(main())
+
+
+def test_model_server_down_stops_the_analysis():
+    def down(context, target):
+        raise ConnectionError("Failed to connect to Ollama.")
+
+    async def main():
+        document = Document(SOURCE, chunk_document(SOURCE, min_words=1, max_words=200))
+        app = EmendatioApp(document, "md", "t.md", "m", analyzer=down)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            states = [c.state for c in document.chunks]
+            assert states == ["error", "pending", "skipped", "pending"]   # stopped at once
+    asyncio.run(main())
