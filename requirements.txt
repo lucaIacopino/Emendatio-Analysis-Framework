@@ -3,3 +3,4 @@ textual==8.2.5
 ollama==0.6.3
 pydantic==2.14.1
 pytest==9.2.0
+httpx==0.28.1

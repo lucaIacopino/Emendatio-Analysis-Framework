@@ -3,10 +3,13 @@
 The ONLY module that knows Ollama: it translates the provider-neutral
 configuration into Ollama's native API, sends the chat messages built by
 llm/prompt.py with the output JSON schema, and returns an LLMReply.
+Ollama's own exceptions are translated into ProviderError here (D-50).
 """
 
-from ollama import Client
+import httpx
+from ollama import Client, ResponseError
 
+from llm.errors import ProviderError
 from llm.schema import LLMReply
 
 
@@ -39,14 +42,28 @@ def chat_ollama(config: dict, messages: list[dict], schema: dict) -> LLMReply:
         "num_ctx": ollama_cfg["num_ctx"],
     }
 
-    # --- D. Call the model -------------------------------------------------
-    response = client.chat(
-        model=ollama_cfg["model"],
-        messages=messages,
-        think=llm_cfg["reasoning"],      # our "reasoning" -> Ollama "think"
-        format=schema,                   # constrained output (S-09)
-        options=options,
-    )
+    # --- D. Call the model (errors translated, D-50) -----------------------
+    model, host = ollama_cfg["model"], ollama_cfg["host"]
+    try:
+        response = client.chat(
+            model=model,
+            messages=messages,
+            think=llm_cfg["reasoning"],      # our "reasoning" -> Ollama "think"
+            format=schema,                   # constrained output (S-09)
+            options=options,
+        )
+    except ConnectionError:                  # raised by the library for httpx.ConnectError
+        raise ProviderError(f"cannot reach Ollama at {host}: is it running? "
+                            "(sudo systemctl start ollama)", "unreachable") from None
+    except httpx.TimeoutException:
+        raise ProviderError(f"no answer from {model} within {llm_cfg['timeout_s']} s "
+                            "(timeout_s in config/default.toml)", "timeout") from None
+    except ResponseError as error:
+        if error.status_code == 404:
+            raise ProviderError(f"model '{model}' not found in Ollama: "
+                                f"ollama pull {model}", "model_missing") from None
+        raise ProviderError(f"Ollama error: {error.error} "
+                            f"(status {error.status_code})", "other") from None
 
     # --- E. Translate the response into the provider-neutral LLMReply ------
     return LLMReply(

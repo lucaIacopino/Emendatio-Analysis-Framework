@@ -79,6 +79,9 @@ class RunLogger:
             "result": analysis.result.model_dump() if analysis else None,
             "anchors": [anchor_record(i, a) for i, a in enumerate(anchors or [])],
             "error": str(error) if error else None,
+            # why it failed, for the failure statistics (D-50): "no_usable_answer" or
+            # the ProviderError kind ("unreachable", "model_missing", "timeout", "other")
+            "error_kind": getattr(error, "kind", "no_usable_answer") if error else None,
         }
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")

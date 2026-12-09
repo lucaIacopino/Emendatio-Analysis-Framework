@@ -4,7 +4,7 @@ import json
 
 from core.anchor import anchor_suggestions
 from evaluation.runlog import RunLogger
-from llm.analyze import Analysis, AnalysisError
+from llm.analyze import Analysis, AnalysisError, ProviderError
 from llm.config import load_config
 from llm.schema import AnalysisResult, LLMReply, Suggestion
 
@@ -54,6 +54,14 @@ def test_failure_record_keeps_attempts(tmp_path):
     assert record["attempts"][0]["content"] == "not json"
     assert record["problems"] == ["attempt 1: invalid answer"]
     assert record["error"] == "no usable answer"
+    assert record["error_kind"] == "no_usable_answer"
+
+
+def test_provider_failure_records_its_kind(tmp_path):
+    logger = RunLogger(CONFIG, label="test", runs_dir=tmp_path)
+    logger.log("", TARGET, error=ProviderError("no answer within 120 s", "timeout"))
+    [record] = read_records(logger.path)
+    assert record["error_kind"] == "timeout" and record["attempts"] == []
 
 
 def test_one_line_per_call(tmp_path):

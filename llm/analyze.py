@@ -10,28 +10,18 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
+from llm.errors import AnalysisError, ProviderError
 from llm.ollama_adapter import chat_ollama
 from llm.prompt import build_messages
 from llm.schema import AnalysisResult, LLMReply
+
+__all__ = ["ADAPTERS", "Analysis", "AnalysisError", "ProviderError", "analyze",
+           "check_coherence"]
 
 # provider name (config["llm"]["provider"]) -> adapter function
 ADAPTERS = {
     "ollama": chat_ollama,
 }
-
-
-class AnalysisError(Exception):
-    """No usable answer after all attempts (or a configuration problem).
-
-    Keeps the replies and the problems of the failed attempts, so that
-    they can still be written to the experiment log (D-22).
-    """
-
-    def __init__(self, message: str, replies: list[LLMReply] | None = None,
-                 problems: list[str] | None = None):
-        super().__init__(message)
-        self.replies = replies or []
-        self.problems = problems or []
 
 
 @dataclass
@@ -77,7 +67,8 @@ def analyze(config: dict, context: str, target: str) -> Analysis:
     """Analyze one chunk and return a validated, coherent result.
 
     Raises AnalysisError if the provider is unknown or no attempt
-    produced a usable answer.
+    produced a usable answer, and ProviderError (a kind of AnalysisError)
+    if the provider cannot answer at all: those are not retried (D-25, D-50).
     """
     provider = config["llm"]["provider"]
     adapter = ADAPTERS.get(provider)
@@ -91,7 +82,11 @@ def analyze(config: dict, context: str, target: str) -> Analysis:
 
     replies, problems = [], []
     for attempt in range(1, max_attempts + 1):
-        reply = adapter(_config_for_attempt(config, attempt), messages, schema)
+        try:
+            reply = adapter(_config_for_attempt(config, attempt), messages, schema)
+        except ProviderError as error:            # server down, model missing, timeout
+            error.replies, error.problems = replies, problems   # earlier attempts, for the log
+            raise
         replies.append(reply)
 
         try:

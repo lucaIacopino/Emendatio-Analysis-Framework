@@ -34,7 +34,7 @@ from textual.widgets import (Button, Footer, Header, Input, Label, ListItem, Lis
 
 from core.anchor import Anchor
 from core.document import ChunkItem, Document, DocumentError, save_corrected
-from llm.analyze import AnalysisError
+from llm.analyze import AnalysisError, ProviderError
 from llm.schema import AnalysisResult
 from ui.looks import ALL_CSS, HIGHLIGHT, resolve_look
 from ui.render import render_source
@@ -563,12 +563,22 @@ class EmendatioApp(App):
             context = self.call_from_thread(self._start_chunk, index)
             try:
                 result, anchors = self.analyzer(context, self.document.chunks[index].chunk.text)
-            except AnalysisError as error:
+            except ProviderError as error:            # the model could not answer (D-50)
+                if error.stops_queue:                 # server down / model missing
+                    self.call_from_thread(self._stop_analysis, index, str(error))
+                    return
+                self.call_from_thread(self._fail_chunk, index, str(error))   # e.g. timeout
+                continue
+            except AnalysisError as error:            # it answered, nothing usable
                 self.call_from_thread(self._fail_chunk, index, str(error))
                 continue
-            except ConnectionError as error:          # model server down: stop (C-06 in U6)
+            except ConnectionError as error:          # an adapter that does not translate
                 self.call_from_thread(self._stop_analysis, index, str(error))
                 return
+            except Exception as error:                # a bug: fail this chunk, keep the app
+                self.call_from_thread(self._fail_chunk, index,
+                                      f"unexpected error: {type(error).__name__}: {error}")
+                continue
             self.call_from_thread(self._finish_chunk, index, result, anchors, context)
 
     # These run on the UI thread (called with call_from_thread).
@@ -600,8 +610,8 @@ class EmendatioApp(App):
         self.queue.clear()                            # Ctrl+R asks again later
         self.analysis_running = False
         self.refresh_status()
-        self.notify("Analysis stopped: model server not reachable. "
-                    "Ctrl+R retries.", severity="error", timeout=10)
+        self.notify(f"Analysis stopped: {message}. Fix it, then Ctrl+R retries.",
+                    severity="error", timeout=15)
 
     def refresh_from(self, index: int) -> None:
         """Redraw a chunk and the next text chunk (its stale mark may have changed)."""
