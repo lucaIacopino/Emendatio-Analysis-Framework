@@ -101,10 +101,10 @@ _add(Look(
     css="""
     Header { background: $background; color: $foreground; text-style: bold; height: 1; }
     #toolbar { background: $background; height: 2; padding: 1 2 0 2; }
-    #toolbar Button { margin: 0; min-width: 0; padding: 0 2; background: $surface;
+    #toolbar Button { margin: 0; min-width: 0; padding: 0 0 0 1; background: $surface;
                       color: $foreground; text-style: none; border-right: vkey $background; }
     #toolbar #btn-accept { background: $primary; color: #ffffff; text-style: bold; }
-    #toolbar #btn-prev, #toolbar #btn-save { margin-left: 3; }
+    #toolbar #btn-prev, #toolbar #btn-reanalyze { margin-left: 2; }
     #toolbar Button:disabled { color: $foreground 30%; }
     #body { padding: 1 2 0 2; }
     #sidebar, .pane, #details { background: $surface; border: round $foreground 10%;
@@ -122,7 +122,7 @@ _add(Look(
 # ── linear: near-black / white, hairline borders, violet accent, text buttons ──
 _add(Look(
     name="linear", description="quiet and minimal, hairline borders, violet accent",
-    icon="◇", label="{label}  [$foreground 55% on $background] {key} [/]",
+    icon="◇", label="{label} [$foreground 55% on $background] {key} [/]",
     dark=_theme("linear", True, primary="#8b7cf6", secondary="#8a8f98", accent="#8b7cf6",
                 foreground="#e2e4e9", background="#0e0f12", surface="#141519",
                 panel="#1c1d22", success="#5fb35f", warning="#e5c07b", error="#e06c75"),
@@ -132,7 +132,7 @@ _add(Look(
     css="""
     Header { background: $background; color: $foreground 80%; height: 1; }
     #toolbar { background: $background; height: 1; padding: 0 2; margin-top: 1; }
-    #toolbar Button { background: $background; color: $foreground; margin-right: 3;
+    #toolbar Button { background: $background; color: $foreground; margin-right: 1;
                       min-width: 0; padding: 0; text-style: none; }
     #toolbar #btn-accept { color: $primary; text-style: bold; }
     #toolbar Button:hover { background: $panel; }
@@ -165,7 +165,7 @@ _add(Look(
     css="""
     Header { background: $background; color: $foreground; text-style: bold; height: 1; }
     #toolbar { background: $panel; height: 1; padding: 0 2; margin: 1 2 0 2; }
-    #toolbar Button { background: $panel; color: $foreground; margin-right: 1; padding: 0 1;
+    #toolbar Button { background: $panel; color: $foreground; margin-right: 1; padding: 0 0 0 1;
                       min-width: 0; text-style: none; }
     #toolbar #btn-accept { background: $primary; color: $background; text-style: bold; }
     #toolbar Button:disabled { color: $foreground 30%; }
@@ -196,10 +196,11 @@ _add(Look(
     css="""
     Header { background: $panel; color: $foreground; text-style: bold; height: 1; }
     #toolbar { background: $panel; height: 3; padding: 1 2; }
-    #toolbar Button { background: $surface; color: $foreground; margin-right: 1; padding: 0 2;
+    #toolbar Button { background: $surface; color: $foreground; margin-right: 1; padding: 0 0 0 1;
                       min-width: 0; text-style: none; }
     #toolbar #btn-accept { background: $primary; color: $background; text-style: bold; }
-    #toolbar #btn-save { background: $primary 30%; margin-left: 4; }
+    #toolbar #btn-reanalyze { margin-left: 2; }
+    #toolbar #btn-save { background: $primary 30%; }
     #toolbar Button:disabled { color: $foreground 30%; background: $panel; }
     #body { padding: 1 2 0 2; }
     #sidebar, .pane, #details { background: $surface; border: round $primary 30%;
@@ -227,10 +228,10 @@ _add(Look(
     css="""
     Header { background: $panel; color: $foreground; text-style: bold; height: 1; }
     #toolbar { background: $panel; height: 3; padding: 1 0; align: center top; }
-    #toolbar Button { margin: 0; min-width: 0; padding: 0 2; background: $surface;
+    #toolbar Button { margin: 0; min-width: 0; padding: 0 0 0 1; background: $surface;
                       color: $foreground; text-style: none; border-right: vkey $panel; }
     #toolbar #btn-accept { background: $primary; color: #ffffff; text-style: bold; }
-    #toolbar #btn-prev, #toolbar #btn-save { margin-left: 3; }
+    #toolbar #btn-prev, #toolbar #btn-reanalyze { margin-left: 2; }
     #toolbar Button:disabled { color: $foreground 30%; }
     #sidebar { width: 14; background: $panel; border: none; padding: 1 0;
                border-right: vkey $foreground 8%; }

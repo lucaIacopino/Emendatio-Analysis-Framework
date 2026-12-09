@@ -133,7 +133,8 @@ def main() -> int:
         label = args.file.stem if args.file is not None else "sample"
         analyzer = make_analyzer(config, RunLogger(config, label=label))
     EmendatioApp(document, doc_format, file_label, f"{model} · {language}",
-                 analyzer=analyzer, look=look.name, mode=mode).run()
+                 analyzer=analyzer, look=look.name, mode=mode,
+                 source_path=args.file).run()   # None for the sample: nothing to save
     return 0
 
 

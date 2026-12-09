@@ -3,6 +3,7 @@
 U1: layout and navigation · U2: background analysis · U3: suggestions and commands.
 Style review: five selectable looks, dark and light (ui/looks.py, D-47).
 U4: per-chunk synchronized scrolling (D-14, D-48).
+U5: re-analysis queue (Ctrl+R), save, warnings before saving and quitting (C-08, D-49).
 
 Layout (D-09, D-15, D-41):
 - header: file, model, counters;
@@ -18,6 +19,7 @@ The analysis runs in a background thread, one chunk at a time from the top
 target)` function that returns (result, anchors) or raises AnalysisError.
 """
 
+from pathlib import Path
 from typing import Callable
 
 from rich.style import Style
@@ -31,7 +33,7 @@ from textual.widgets import (Button, Footer, Header, Input, Label, ListItem, Lis
                              Static)
 
 from core.anchor import Anchor
-from core.document import ChunkItem, Document, DocumentError
+from core.document import ChunkItem, Document, DocumentError, save_corrected
 from llm.analyze import AnalysisError
 from llm.schema import AnalysisResult
 from ui.looks import ALL_CSS, HIGHLIGHT, resolve_look
@@ -52,8 +54,19 @@ TOOLBAR = [   # (button id, label, key, action) - every button has a key (D-41)
     ("btn-revert", "Revert", "r", "revert"),
     ("btn-prev", "◀ Prev", "p", "previous"),    # previous / next *pending* (aspell jump)
     ("btn-next", "Next ▶", "n", "next"),
+    ("btn-reanalyze", "Re-analyze", "ctrl+r", "reanalyze"),   # stale, failed, not analyzed
     ("btn-save", "Save", "s", "save"),
 ]
+
+
+def key_label(key: str) -> str:
+    """How a key is shown on buttons and in the footer: ctrl+r -> ^r."""
+    return key.replace("ctrl+", "^")
+
+
+def key_variants(key: str) -> str:
+    """Letters in lower and upper case (Caps Lock, D-46); other keys as they are."""
+    return f"{key},{key.upper()}" if len(key) == 1 else key
 
 # Highlight colours (D-45): red = original words that change, green = new words,
 # yellow = not decided yet, blue = kept as written (ignored); strong = the
@@ -118,6 +131,49 @@ class EditScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class ChoiceScreen(ModalScreen[str]):
+    """Small dialog with a message and a few choices, by key or by mouse (U5).
+
+    `choices` = [(key, label)]; the dialog returns the key of the choice, or
+    "cancel" with Esc. Keys work in lower and upper case.
+    """
+
+    DEFAULT_CSS = """
+    ChoiceScreen { align: center middle; }
+    #choice-box { width: 76; max-width: 95%; height: auto; border: round $warning;
+                  padding: 1 2; background: $surface; }
+    #choice-box Label { width: 100%; }               /* long lines wrap, never cut */
+    #choice-buttons { height: auto; margin-top: 1; }
+    #choice-buttons Button { margin-right: 2; }
+    """
+    BINDINGS = [("escape", "choose('cancel')", "Cancel")]
+
+    def __init__(self, title: str, message: str, choices: list[tuple[str, str]]):
+        super().__init__()
+        self.title_text, self.message, self.choices = title, message, choices
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="choice-box"):
+            yield Label(Text(self.title_text, style="bold"))
+            yield Label(Text(self.message))
+            with Horizontal(id="choice-buttons"):
+                for key, label in self.choices:
+                    yield Button(f"{label} ({key})", id=f"choice-{key}", compact=True)
+
+    def on_key(self, event) -> None:
+        key = event.key.lower()
+        if key in {k for k, _ in self.choices}:
+            event.stop()
+            self.dismiss(key)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()                                 # not a toolbar button of the app
+        self.dismiss(event.button.id.removeprefix("choice-"))
+
+    def action_choose(self, key: str) -> None:
+        self.dismiss(key)
+
+
 class EmendatioApp(App):
     """Proofreading interface for one document."""
 
@@ -140,7 +196,8 @@ class EmendatioApp(App):
     #sidebar .skipped { color: $text-muted; }
     """ + ALL_CSS      # every look, each scoped to its own App class (D-47)
     # Letter commands work in lower and upper case (Caps Lock on, D-46).
-    BINDINGS = [Binding(f"{key},{key.upper()}", action, label.strip("◀▶ "), key_display=key)
+    BINDINGS = [Binding(key_variants(key), action, label.strip("◀▶ "),
+                        key_display=key_label(key))
                 for _, label, key, action in TOOLBAR] + [
         Binding("down,j,J", "chunk(1)", "Next chunk", key_display="↓ j"),
         Binding("up,k,K", "chunk(-1)", "Prev chunk", key_display="↑ k"),
@@ -156,7 +213,8 @@ class EmendatioApp(App):
 
     def __init__(self, document: Document, doc_format: str, file_label: str,
                  model_label: str, analyzer: Analyzer | None = None,
-                 look: str | None = None, mode: str | None = None):
+                 look: str | None = None, mode: str | None = None,
+                 source_path: Path | None = None):
         super().__init__()
         self.look, self.mode = resolve_look(look, mode)   # visual style (D-47)
         self.hl = HIGHLIGHT[self.mode]                     # highlight tones for the mode
@@ -166,13 +224,17 @@ class EmendatioApp(App):
         self.base_title = f"{file_label} · {doc_format} · {model_label}"
         self.active = 0                     # active chunk
         self.current: int | None = None     # current suggestion id
+        self.source_path = source_path      # None: built-in sample, nothing to save
+        self.saved_text = document.source   # text of the last save (D-49)
+        self.queue: set[int] = set()        # chunks waiting for the analysis worker
+        self.analysis_running = False
 
     # --- layout ------------------------------------------------------------
     def compose(self) -> ComposeResult:
         yield Header(icon=self.look.icon)
         with Horizontal(id="toolbar"):
             for button_id, label, key, _ in TOOLBAR:
-                yield Button(self.look.label.format(label=label, key=key),
+                yield Button(self.look.label.format(label=label, key=key_label(key)),
                              id=button_id, compact=True)
         with Horizontal(id="body"):
             yield ListView(*[ListItem(Label(chunk_label(i, c, self.document)),
@@ -210,7 +272,8 @@ class EmendatioApp(App):
         self.query_one("#sidebar").focus()      # arrow keys move between chunks
         self.refresh_status()
         if self.analyzer is not None:
-            self.analyze_all()
+            self.request_analysis(i for i, c in enumerate(self.document.chunks)
+                                  if c.state == "pending")
 
     def on_theme_changed(self, theme) -> None:
         """New theme (e.g. from Ctrl+P): pick the highlight tones for its mode."""
@@ -377,6 +440,7 @@ class EmendatioApp(App):
         if summary.get("error"):
             parts.append(f"{summary['error']} failed")
         self.sub_title = " · ".join(parts)
+        self.update_controls()
 
     def refresh_chunk(self, index: int) -> None:
         """Redraw everything that depends on chunk `index`."""
@@ -391,11 +455,7 @@ class EmendatioApp(App):
 
     def refresh_after_decision(self, sid: int) -> None:
         """A decision changes its chunk and possibly the stale mark of the next one."""
-        chunk = self.document.suggestions[sid].chunk_id
-        for index in range(chunk, len(self.document.chunks)):
-            self.refresh_chunk(index)
-            if index > chunk and self.document.chunks[index].chunk.kind == "text":
-                break
+        self.refresh_from(self.document.suggestions[sid].chunk_id)
 
     def hints(self) -> str:
         """What the user can do now (D-44): shown under every suggestion."""
@@ -419,6 +479,7 @@ class EmendatioApp(App):
             "btn-accept": pending and not blocked, "btn-edit": pending and not blocked,
             "btn-ignore": pending, "btn-revert": s is not None and not pending,
             "btn-undo": self.document.can_undo,
+            "btn-reanalyze": self.analyzer is not None and bool(self.to_reanalyze()),
         }
         for button_id, on in enabled.items():
             self.query_one(f"#{button_id}", Button).disabled = not on
@@ -464,23 +525,49 @@ class EmendatioApp(App):
         text.append("\nWhat you can do: " + self.hints(), style="italic")
         details.update(text)
 
-    # --- background analysis (U2) ------------------------------------------------
+    # --- background analysis (U2) and re-analysis queue (U5) ------------------------
+    def to_reanalyze(self) -> list[int]:
+        """Text chunks that Ctrl+R would analyze: stale, failed or not analyzed yet."""
+        return [i for i, c in enumerate(self.document.chunks)
+                if c.chunk.kind == "text" and c.state != "analyzing"
+                and (c.stale or c.state in ("pending", "error"))
+                and i not in self.queue]
+
+    def request_analysis(self, indexes) -> None:
+        """Add chunks to the queue; start the worker if it is not running (D-49).
+
+        The queue lives on the UI thread; the worker takes one chunk at a time
+        (always the first in the text) through call_from_thread, so a request
+        made while it runs is simply picked up by the same worker.
+        """
+        self.queue.update(indexes)
+        if self.queue and not self.analysis_running:
+            self.analysis_running = True
+            self.analyze_all()
+        self.refresh_status()
+
+    def _next_in_queue(self) -> int | None:
+        """UI thread: first queued chunk, or None (and the worker is over)."""
+        if not self.queue:
+            self.analysis_running = False
+            self.refresh_status()
+            return None
+        index = min(self.queue)
+        self.queue.discard(index)
+        return index
+
     @work(thread=True, exclusive=True, group="analysis")
     def analyze_all(self) -> None:
-        """Analyze every pending text chunk, top-down, one at a time."""
-        for index, item in enumerate(self.document.chunks):
-            if item.state != "pending":
-                continue
+        """Analyze the queued chunks, top-down, one at a time."""
+        while (index := self.call_from_thread(self._next_in_queue)) is not None:
             context = self.call_from_thread(self._start_chunk, index)
             try:
-                result, anchors = self.analyzer(context, item.chunk.text)
+                result, anchors = self.analyzer(context, self.document.chunks[index].chunk.text)
             except AnalysisError as error:
                 self.call_from_thread(self._fail_chunk, index, str(error))
                 continue
             except ConnectionError as error:          # model server down: stop (C-06 in U6)
-                self.call_from_thread(self._fail_chunk, index, str(error))
-                self.call_from_thread(self.notify, "Analysis stopped: model server "
-                                      "not reachable.", severity="error", timeout=10)
+                self.call_from_thread(self._stop_analysis, index, str(error))
                 return
             self.call_from_thread(self._finish_chunk, index, result, anchors, context)
 
@@ -492,19 +579,43 @@ class EmendatioApp(App):
 
     def _finish_chunk(self, index: int, result: AnalysisResult,
                       anchors: list[Anchor], context: str) -> None:
-        self.document.set_analysis(index, result, anchors, context)
+        lost = self.document.set_analysis(index, result, anchors, context)
+        if self.current is not None and self.current not in self.document.suggestions:
+            self.current = None                       # its chunk was re-analyzed
         if index == self.active and self.current is None:
             self.current = self.first_suggestion_of(index)
-        self.refresh_chunk(index)
+        self.refresh_from(index)
+        if lost:                                      # D-38: applied, not proposed again
+            changes = "; ".join(f"'{s.original}' → '{s.replacement}'" for s in lost)
+            self.notify(f"Chunk {index} re-analyzed: {len(lost)} applied correction(s) "
+                        f"no longer proposed and removed from the text: {changes}",
+                        severity="warning", timeout=12)
 
     def _fail_chunk(self, index: int, message: str) -> None:
         self.document.set_error(index, message)
         self.refresh_chunk(index)
 
+    def _stop_analysis(self, index: int, message: str) -> None:
+        self._fail_chunk(index, message)
+        self.queue.clear()                            # Ctrl+R asks again later
+        self.analysis_running = False
+        self.refresh_status()
+        self.notify("Analysis stopped: model server not reachable. "
+                    "Ctrl+R retries.", severity="error", timeout=10)
+
+    def refresh_from(self, index: int) -> None:
+        """Redraw a chunk and the next text chunk (its stale mark may have changed)."""
+        for i in range(index, len(self.document.chunks)):
+            self.refresh_chunk(i)
+            if i > index and self.document.chunks[i].chunk.kind == "text":
+                break
+
     # --- commands (buttons and keys share the same actions, U3) --------------------
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        action = {button_id: action for button_id, _, _, action in TOOLBAR}[event.button.id]
-        getattr(self, f"action_{action}")()          # same method as the key binding
+        action = {button_id: action for button_id, _, _, action in TOOLBAR}.get(event.button.id)
+        if action is not None:
+            getattr(self, f"action_{action}")()      # same method as the key binding
+
 
     def _current_or_warn(self) -> int | None:
         if self.current is None:
@@ -615,5 +726,87 @@ class EmendatioApp(App):
         else:
             self.set_current(blockers[0])
 
+    # --- re-analysis, save and quit (U5, C-08, D-49) -----------------------------
+    def action_reanalyze(self) -> None:
+        """Ctrl+R: analyze again every stale or failed chunk, and the ones never analyzed."""
+        if self.analyzer is None:
+            self.notify("Started with --no-analyze: no model to call.", timeout=3)
+            return
+        chunks = self.to_reanalyze()
+        if not chunks:
+            self.notify("Nothing to re-analyze.", timeout=2)
+            return
+        self.request_analysis(chunks)
+        self.notify(f"Re-analyzing {len(chunks)} chunk(s).", timeout=2)
+
+    @property
+    def has_unsaved_changes(self) -> bool:
+        """True if the corrected text differs from the last saved one (or from the
+        original, before the first save): undoing everything means no changes."""
+        return self.document.corrected_text() != self.saved_text
+
+    def open_problems(self) -> list[str]:
+        """What is not finished yet, for the warnings before saving or quitting."""
+        summary = self.document.summary()
+        waiting = sum(1 for c in self.document.chunks if c.chunk.kind == "text"
+                      and c.state in ("pending", "analyzing", "error"))
+        problems = []
+        if summary["stale"]:
+            problems.append(f"{summary['stale']} chunk(s) changed context and should be "
+                            "re-analyzed (↻).")
+        if waiting:
+            problems.append(f"{waiting} chunk(s) not analyzed yet or failed.")
+        if summary["suggestions_pending"]:
+            problems.append(f"{summary['suggestions_pending']} suggestion(s) still to decide: "
+                            "they are saved as in the original.")
+        return problems
+
     def action_save(self) -> None:
-        self.notify("'save' arrives in step U5.", timeout=2)
+        """s: write <name>.corrected.<ext>; warn first if something is unfinished."""
+        if self.source_path is None:
+            self.notify("Built-in sample text: there is no file to save to.", timeout=3)
+            return
+        problems = self.open_problems()
+        if not problems:
+            self.save_now()
+            return
+        can_reanalyze = self.analyzer is not None and bool(self.to_reanalyze())
+        choices = ([("r", "Re-analyze")] if can_reanalyze else []) + \
+            [("s", "Save anyway"), ("c", "Cancel")]
+
+        def done(choice: str) -> None:
+            if choice == "s":
+                self.save_now()
+            elif choice == "r":
+                self.action_reanalyze()
+
+        self.push_screen(ChoiceScreen("Save the corrected text?", "\n".join(problems),
+                                      choices), done)
+
+    def save_now(self) -> bool:
+        try:
+            path = save_corrected(self.document, self.source_path)
+        except OSError as error:
+            self.notify(f"Could not save: {error}", severity="error", timeout=8)
+            return False
+        self.saved_text = self.document.corrected_text()
+        self.notify(f"Saved: {path.name} (the original is unchanged).", timeout=4)
+        return True
+
+    def action_quit(self) -> None:
+        """q: quit; if there are unsaved corrections, ask first (never lose work)."""
+        if self.source_path is None or not self.has_unsaved_changes:
+            self.exit()
+            return
+        message = "\n".join(["The corrections are not saved."] + self.open_problems())
+
+        def done(choice: str) -> None:
+            if choice == "s":
+                if self.save_now():
+                    self.exit()
+            elif choice == "q":
+                self.exit()
+
+        self.push_screen(ChoiceScreen("Quit Emendatio?", message,
+                                      [("s", "Save and quit"), ("q", "Quit without saving"),
+                                       ("c", "Cancel")]), done)
