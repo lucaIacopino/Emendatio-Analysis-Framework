@@ -129,6 +129,19 @@ def test_stale_marks_only_the_next_analyzed_chunk():
     assert doc.stale_chunks() == []
 
 
+def test_result_based_on_an_old_context_stays_stale():
+    """The user decided in chunk 0 while chunk 1 was being analyzed (D-49)."""
+    doc = make_document()
+    [s] = analyze(doc, 0, [sug("results shows", "results show")])
+    context_at_start = doc.context_for(1)           # the worker reads it, then calls the model
+    doc.accept(s)                                   # ...meanwhile the user accepts in chunk 0
+    doc.set_analysis(1, AnalysisResult(has_errors=False, suggestions=[]), [],
+                     context_at_start)
+    assert doc.stale_chunks() == [1]                # still to re-analyze
+    analyze(doc, 1, [])                             # with the current context
+    assert doc.stale_chunks() == []
+
+
 def test_pending_next_chunk_does_not_become_stale():
     doc = make_document()
     [s] = analyze(doc, 0, [sug("results shows", "results show")])

@@ -182,7 +182,11 @@ class Document:
             self.suggestions[sid] = new
             item.suggestion_ids.append(sid)
 
-        item.context_used, item.error, item.stale = context_used, None, False
+        # Stale again if the context changed while the model was working (the user
+        # decided something in the previous chunk during the call): the result is
+        # based on a context that no longer exists (D-13, D-49).
+        item.context_used, item.error = context_used, None
+        item.stale = context_used != self.context_for(chunk_id)
         self._update_chunk_state(chunk_id)
         self._after_text_change(chunk_id, text_before)
         return [suggestion for state, _, suggestion in previous.values() if state in APPLIED]
