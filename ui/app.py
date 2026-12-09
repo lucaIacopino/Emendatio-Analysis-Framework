@@ -85,6 +85,13 @@ def chunk_label(index: int, item: ChunkItem, document: Document) -> str:
     return f"{index:>3}  {symbol}{stale}"
 
 
+class Toolbar(Horizontal):
+    """The row of command buttons; goes on two rows when it does not fit (C-10)."""
+
+    def on_resize(self, event) -> None:
+        self.app.fit_toolbar()       # its own size is already the new one here
+
+
 class ChunkView(Static):
     """One chunk in a pane; a click on a highlighted word selects its suggestion."""
 
@@ -194,6 +201,13 @@ class EmendatioApp(App):
     #sidebar .clean, #sidebar .reviewed { color: $success; }
     #sidebar .error { color: $error; }
     #sidebar .skipped { color: $text-muted; }
+    /* Narrow terminal (C-10, D-51): buttons on two rows, decisions above,
+       navigation and file below. "App Screen" makes these rules win over
+       the rules of every look (more specific selectors). */
+    App Screen #toolbar.-two-rows { layout: grid; grid-size: 5; grid-columns: auto;
+                                    height: auto; }
+    App Screen #toolbar.-two-rows #btn-prev,
+    App Screen #toolbar.-two-rows #btn-reanalyze { margin-left: 0; }
     """ + ALL_CSS      # every look, each scoped to its own App class (D-47)
     # Letter commands work in lower and upper case (Caps Lock on, D-46).
     BINDINGS = [Binding(key_variants(key), action, label.strip("◀▶ "),
@@ -227,12 +241,13 @@ class EmendatioApp(App):
         self.source_path = source_path      # None: built-in sample, nothing to save
         self.saved_text = document.source   # text of the last save (D-49)
         self.queue: set[int] = set()        # chunks waiting for the analysis worker
+        self.toolbar_width: int | None = None   # width of the toolbar on one row (C-10)
         self.analysis_running = False
 
     # --- layout ------------------------------------------------------------
     def compose(self) -> ComposeResult:
         yield Header(icon=self.look.icon)
-        with Horizontal(id="toolbar"):
+        with Toolbar(id="toolbar"):
             for button_id, label, key, _ in TOOLBAR:
                 yield Button(self.look.label.format(label=label, key=key_label(key)),
                              id=button_id, compact=True)
@@ -270,6 +285,7 @@ class EmendatioApp(App):
         if self.document.chunks:
             self.set_active(0)
         self.query_one("#sidebar").focus()      # arrow keys move between chunks
+        self.call_after_refresh(self.fit_toolbar)
         self.refresh_status()
         if self.analyzer is not None:
             self.request_analysis(i for i, c in enumerate(self.document.chunks)
@@ -284,6 +300,27 @@ class EmendatioApp(App):
         for index in range(len(self.document.chunks)):
             self.update_chunk_views(index)
         self.show_details()
+
+    # --- toolbar on one or two rows (C-10, D-51) ------------------------------------
+    def fit_toolbar(self) -> None:
+        """One row if the buttons fit, otherwise two rows (decisions / navigation).
+
+        The one-row width depends on the look. It is measured every time the
+        toolbar is on one row (so a measure taken too early is corrected by the
+        next call) and remembered for when it is on two rows. After a change of
+        look (toolbar_width = None) on two rows, it goes back to one row to measure.
+        """
+        toolbar = self.query_one("#toolbar")
+        if not toolbar.has_class("-two-rows"):
+            buttons = list(toolbar.query(Button))
+            if not buttons or buttons[-1].region.width == 0:
+                return                                   # not laid out yet
+            self.toolbar_width = buttons[-1].region.right - buttons[0].region.x
+        elif self.toolbar_width is None:                 # new look while on two rows
+            toolbar.remove_class("-two-rows")
+            self.call_after_refresh(self.call_after_refresh, self.fit_toolbar)
+            return
+        toolbar.set_class(self.toolbar_width > toolbar.content_region.width, "-two-rows")
 
     # --- synchronized scrolling (U4, D-14, D-48) --------------------------------
     def update_chunk_views(self, index: int) -> None:

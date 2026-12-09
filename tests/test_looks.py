@@ -73,3 +73,23 @@ def test_highlights_follow_a_theme_change():
             await pilot.pause()
             assert app.mode == "dark" and app.hl == HIGHLIGHT["dark"]
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("name", list(LOOKS))
+def test_toolbar_goes_on_two_rows_only_when_it_does_not_fit(name):
+    """C-10 / D-51: wide terminal one row; narrow terminal two rows, nothing cut."""
+    async def run():
+        app = make_app(name, "dark")
+        async with app.run_test(size=(140, 30)) as pilot:
+            await pilot.pause()
+            toolbar = app.query_one("#toolbar")
+            assert not toolbar.has_class("-two-rows")
+            await pilot.resize_terminal(80, 30)
+            await pilot.pause()
+            accept, save = app.query_one("#btn-accept").region, app.query_one("#btn-save").region
+            assert toolbar.has_class("-two-rows")
+            assert save.right <= 80 and save.y == accept.y + 1     # second row, visible
+            await pilot.resize_terminal(140, 30)
+            await pilot.pause()
+            assert not toolbar.has_class("-two-rows")
+    asyncio.run(run())
