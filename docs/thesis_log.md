@@ -310,6 +310,7 @@ Notes that can become sections of the thesis.
 - **C-09 done** (D-52): `ui/settings.py` (new: per-user XDG file, `SettingsScreen` with live preview), `ui/app.py` (`apply_look()`, key `o`, palette command), `main.py` (`choose_look()`: user settings over the defaults, warnings instead of errors for the user file). Tests `tests/test_settings.py` (10; every test uses a private `XDG_CONFIG_HOME`, never the real `~/.config`).
 - **Bug found by strengthening a test:** after a change of look the toolbar was re-measured too early and kept the old look's width (111 instead of 115 columns). Fixed by measuring at every fit while on one row (self-correcting). A further test covers the hardest case (`glass → studio`: same toolbar size, so no resize event at all) and was checked by breaking the code on purpose.
 - **120/120 tests.** UI plan U1–U6 complete.
+- Live checks by Luca on the laptop: Ollama stopped → clear message, Ctrl+R after `systemctl start` resumes; missing model → `ollama pull` message; toolbar on two rows when the window is narrowed; settings saved and restored at the next start. **Request:** the notification disappears after a few seconds, so the **details pane** now also says why the analysis stopped and that **Ctrl+R** (or Re-analyze) restarts it once the problem is solved (for failed and not-yet-analyzed chunks; the reason is cleared when a new analysis starts); a chunk that failed alone (e.g. timeout) gets "Ctrl+R to try again". +2 tests → **122/122 tests**.
 
 ---
 
