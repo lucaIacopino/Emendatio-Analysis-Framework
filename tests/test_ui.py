@@ -298,3 +298,15 @@ def test_clicking_a_highlighted_word_selects_it_in_both_panes():
             await pilot.pause()
             assert app.current == target, pane
     run_u3(check)
+
+
+def test_commands_work_with_caps_lock():
+    async def check(app, pilot, doc):
+        first = app.current
+        await pilot.press("A")                      # upper-case: same as "a"
+        assert doc.suggestions[first].state == "accepted"
+        await pilot.press("U")
+        assert doc.suggestions[first].state == "pending"
+        await pilot.press("N")
+        assert app.current != first
+    run_u3(check)

@@ -132,13 +132,15 @@ class EmendatioApp(App):
     #sidebar .error { color: $error; }
     #sidebar .skipped { color: $text-muted; }
     """
-    BINDINGS = [(key, action, label.strip("◀▶ ")) for _, label, key, action in TOOLBAR] + [
-        ("down,j", "chunk(1)", "Next chunk"),
-        ("up,k", "chunk(-1)", "Prev chunk"),
-        Binding("right,l", "step(1)", "Next word", show=False),
-        Binding("left,h", "step(-1)", "Prev word", show=False),
-        Binding("b", "goto_blocker", "Blocker", show=False),
-        ("q", "quit", "Quit"),
+    # Letter commands work in lower and upper case (Caps Lock on, D-46).
+    BINDINGS = [Binding(f"{key},{key.upper()}", action, label.strip("◀▶ "), key_display=key)
+                for _, label, key, action in TOOLBAR] + [
+        Binding("down,j,J", "chunk(1)", "Next chunk", key_display="↓ j"),
+        Binding("up,k,K", "chunk(-1)", "Prev chunk", key_display="↑ k"),
+        Binding("right,l,L", "step(1)", "Next word", show=False),
+        Binding("left,h,H", "step(-1)", "Prev word", show=False),
+        Binding("b,B", "goto_blocker", "Blocker", show=False),
+        Binding("q,Q", "quit", "Quit", key_display="q"),
     ]
 
     def __init__(self, document: Document, doc_format: str, file_label: str,
