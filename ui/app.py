@@ -1,29 +1,35 @@
-"""Textual user interface (U1: layout and navigation; U2: background analysis).
+"""Textual user interface.
+
+U1: layout and navigation · U2: background analysis · U3: suggestions and commands.
 
 Layout (D-09, D-15, D-41):
 - header: file, model, counters;
-- toolbar: buttons for the main commands, so the app works with the mouse too;
+- toolbar: a button for every command, each with its key (mouse + keyboard);
 - body: chunk sidebar (clickable) | original text | corrected text,
   one widget per chunk in both panes, the active chunk on a tinted background;
-- details pane: the current suggestion (filled from U3);
+- details pane: the current suggestion;
 - footer: key bindings.
 
-The app shows a core.document.Document; it never changes the text itself.
+The app shows a core.document.Document; every change goes through it.
 The analysis runs in a background thread, one chunk at a time from the top
-(U2): the interface stays usable and is updated after every chunk. The app
-does not know the LLM: it receives an `analyzer(context, target)` function
-that returns (result, anchors) or raises AnalysisError.
+(U2). The app does not know the LLM: it receives an `analyzer(context,
+target)` function that returns (result, anchors) or raises AnalysisError.
 """
 
 from typing import Callable
 
+from rich.style import Style
+from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import Button, Footer, Header, Label, ListItem, ListView, Static
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import (Button, Footer, Header, Input, Label, ListItem, ListView,
+                             Static)
 
 from core.anchor import Anchor
-from core.document import ChunkItem, Document
+from core.document import ChunkItem, Document, DocumentError
 from llm.analyze import AnalysisError
 from llm.schema import AnalysisResult
 from ui.render import render_source
@@ -40,10 +46,22 @@ TOOLBAR = [   # (button id, label, key, action) - every button has a key (D-41)
     ("btn-ignore", "Ignore", "i", "ignore"),
     ("btn-edit", "Edit", "e", "edit"),
     ("btn-undo", "Undo", "u", "undo"),
-    ("btn-prev", "◀ Prev", "p", "previous"),
+    ("btn-revert", "Revert", "r", "revert"),
+    ("btn-prev", "◀ Prev", "p", "previous"),    # previous / next *pending* (aspell jump)
     ("btn-next", "Next ▶", "n", "next"),
     ("btn-save", "Save", "s", "save"),
 ]
+
+# Highlight colours (D-45; exact tones to be tuned in the style review):
+# red = original words that change, green = new words, yellow = not decided yet,
+# blue = kept as written (ignored); strong = the suggestion being reviewed,
+# soft = already decided.
+STYLE_CURRENT_LEFT = "bold #ffffff on #c0392b"      # current, original words
+STYLE_CURRENT_RIGHT = "bold #000000 on #5fb35f"     # current, corrected words
+STYLE_PENDING = "underline #e5c07b"                 # not decided yet (left)
+STYLE_ACCEPTED = "strike #e06c75"                   # replaced by a decision (left)
+STYLE_APPLIED = "#98c379"                           # inserted by a decision (right)
+STYLE_KEPT = "#61afef"                              # ignored: kept as written (both)
 
 
 def chunk_label(index: int, item: ChunkItem, document: Document) -> str:
@@ -55,6 +73,42 @@ def chunk_label(index: int, item: ChunkItem, document: Document) -> str:
         symbol = f"!{pending}"
     stale = " ↻" if item.stale else ""
     return f"{index:>3}  {symbol}{stale}"
+
+
+class ChunkView(Static):
+    """One chunk in a pane; a click on a highlighted word selects its suggestion."""
+
+    def on_click(self, event) -> None:
+        sid = event.style.meta.get("suggestion") if event.style else None
+        if sid is not None:
+            self.app.action_select(sid)
+
+
+class EditScreen(ModalScreen[str | None]):
+    """Small dialog to write a replacement by hand (command 'edit')."""
+
+    DEFAULT_CSS = """
+    EditScreen { align: center middle; }
+    #edit-box { width: 70%; height: auto; border: round $accent; padding: 1 2;
+                background: $surface; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, original: str, proposal: str):
+        super().__init__()
+        self.original, self.proposal = original, proposal
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="edit-box"):
+            yield Label(Text(f"Original:  {self.original}"))
+            yield Label("Replace with (Enter to confirm, Esc to cancel):")
+            yield Input(value=self.proposal, id="edit-input")
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self.dismiss(event.value)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class EmendatioApp(App):
@@ -81,6 +135,9 @@ class EmendatioApp(App):
     BINDINGS = [(key, action, label.strip("◀▶ ")) for _, label, key, action in TOOLBAR] + [
         ("down,j", "chunk(1)", "Next chunk"),
         ("up,k", "chunk(-1)", "Prev chunk"),
+        Binding("right,l", "step(1)", "Next word", show=False),
+        Binding("left,h", "step(-1)", "Prev word", show=False),
+        Binding("b", "goto_blocker", "Blocker", show=False),
         ("q", "quit", "Quit"),
     ]
 
@@ -91,7 +148,8 @@ class EmendatioApp(App):
         self.doc_format = doc_format
         self.analyzer = analyzer            # None: no analysis (UI only)
         self.base_title = f"{file_label} · {doc_format} · {model_label}"
-        self.active = 0
+        self.active = 0                     # active chunk
+        self.current: int | None = None     # current suggestion id
 
     # --- layout ------------------------------------------------------------
     def compose(self) -> ComposeResult:
@@ -106,12 +164,12 @@ class EmendatioApp(App):
                            id="sidebar")
             with VerticalScroll(id="original", classes="pane"):
                 for i, c in enumerate(self.document.chunks):
-                    yield Static(render_source(c.chunk.text, self.doc_format),
-                                 id=f"orig-{i}", classes=f"chunk {c.chunk.kind}")
+                    yield ChunkView(self.original_text(i), id=f"orig-{i}",
+                                    classes=f"chunk {c.chunk.kind}")
             with VerticalScroll(id="corrected", classes="pane"):
                 for i, c in enumerate(self.document.chunks):
-                    yield Static(render_source(self.document.chunk_text(i), self.doc_format),
-                                 id=f"corr-{i}", classes=f"chunk {c.chunk.kind}")
+                    yield ChunkView(self.corrected_text(i), id=f"corr-{i}",
+                                    classes=f"chunk {c.chunk.kind}")
         yield Static("No suggestion selected.", id="details")
         yield Footer()
 
@@ -127,21 +185,100 @@ class EmendatioApp(App):
         if self.analyzer is not None:
             self.analyze_all()
 
-    # --- active chunk ---------------------------------------------------------
-    def set_active(self, index: int) -> None:
+    # --- texts with highlights (U3) --------------------------------------------
+    @staticmethod
+    def _clickable(style: str, sid: int) -> Style:
+        """Highlight style carrying the suggestion id, read by ChunkView on click (D-44).
+
+        A custom meta key is used instead of Textual's '@click' links, because
+        link styling would override the highlight colours.
+        """
+        return Style.parse(style) + Style.from_meta({"suggestion": sid})
+
+    def original_text(self, index: int) -> Text:
+        """Original chunk with every anchored suggestion marked by its state."""
+        item = self.document.chunks[index]
+        text = render_source(item.chunk.text, self.doc_format)
+        for sid in item.suggestion_ids:
+            edit = self.document.edit_of(sid)
+            if edit is None:
+                continue
+            state = self.document.suggestions[sid].state
+            style = {"pending": STYLE_PENDING, "rejected": STYLE_KEPT}.get(
+                state, STYLE_ACCEPTED)
+            if sid == self.current:
+                style = STYLE_CURRENT_LEFT
+            start, end = edit.start - item.chunk.start, edit.end - item.chunk.start
+            if start == end:                       # pure insertion: mark the next char
+                end = min(start + 1, len(item.chunk.text))
+            text.stylize(self._clickable(style, sid), start, end)
+        return text
+
+    def corrected_text(self, index: int) -> Text:
+        """Current chunk text: inserted text highlighted, current suggestion marked."""
+        text = Text()
+        for piece, sid in self.document.corrected_segments(index):
+            if sid is None:
+                text.append(piece)
+            else:
+                text.append(piece, style=self._clickable(STYLE_APPLIED, sid))
+        for sid in self.document.chunks[index].suggestion_ids:   # every word clickable
+            span = self.document.corrected_span(sid)
+            if span is not None and span[0] < span[1]:
+                state = self.document.suggestions[sid].state
+                style = {"pending": STYLE_PENDING,              # yellow: still to decide
+                         "rejected": STYLE_KEPT}.get(state, "")  # blue: kept as written
+                text.stylize(self._clickable(style, sid), *span)
+        if self.current is not None and self.current in self.document.suggestions \
+                and self.document.suggestions[self.current].chunk_id == index:
+            span = self.document.corrected_span(self.current)
+            if span is not None:
+                start, end = span
+                if start == end:                   # deletion: mark the next char
+                    end = min(start + 1, len(text.plain))
+                text.stylize(self._clickable(STYLE_CURRENT_RIGHT, self.current), start, end)
+        return text
+
+    # --- active chunk and current suggestion --------------------------------------
+    def set_active(self, index: int, pick_suggestion: bool = True) -> None:
         """Highlight chunk `index` in both panes and scroll them to it."""
         if not 0 <= index < len(self.document.chunks):
             return
+        previous = self.active
         for pane in ("orig", "corr"):
-            self.query_one(f"#{pane}-{self.active}").remove_class("active")
+            self.query_one(f"#{pane}-{previous}").remove_class("active")
             widget = self.query_one(f"#{pane}-{index}")
             widget.add_class("active")
             widget.parent.scroll_to_widget(widget, top=True, animate=False)
         self.active = index
-        self.show_details()
+        if pick_suggestion:
+            self.set_current(self.first_suggestion_of(index))
         sidebar = self.query_one("#sidebar", ListView)
         if sidebar.index != index:
             sidebar.index = index
+        self.show_details()
+
+    def first_suggestion_of(self, index: int) -> int | None:
+        """First pending suggestion of a chunk, else its first anchored one."""
+        ids = [s for s in self.document.chunks[index].suggestion_ids
+               if self.document.suggestions[s].anchored]
+        ids.sort(key=lambda s: (self.document.edit_of(s).start, s))   # text order
+        pending = [s for s in ids if self.document.suggestions[s].state == "pending"]
+        return (pending or ids or [None])[0]
+
+    def set_current(self, sid: int | None) -> None:
+        """Make `sid` the current suggestion (and its chunk the active one)."""
+        old, self.current = self.current, sid
+        chunks = {self.document.suggestions[s].chunk_id
+                  for s in (old, sid) if s is not None and s in self.document.suggestions}
+        if sid is not None:
+            chunk = self.document.suggestions[sid].chunk_id
+            if chunk != self.active:
+                self.set_active(chunk, pick_suggestion=False)
+        for chunk in chunks:
+            self.query_one(f"#orig-{chunk}", Static).update(self.original_text(chunk))
+            self.query_one(f"#corr-{chunk}", Static).update(self.corrected_text(chunk))
+        self.show_details()
 
     def action_chunk(self, step: int) -> None:
         self.set_active(self.active + step)
@@ -170,29 +307,85 @@ class EmendatioApp(App):
         side = self.query_one(f"#side-{index}", ListItem)
         side.set_classes(item.state)
         side.query_one(Label).update(chunk_label(index, item, self.document))
-        self.query_one(f"#corr-{index}", Static).update(
-            render_source(self.document.chunk_text(index), self.doc_format))
+        self.query_one(f"#orig-{index}", Static).update(self.original_text(index))
+        self.query_one(f"#corr-{index}", Static).update(self.corrected_text(index))
         if index == self.active:
             self.show_details()
         self.refresh_status()
 
-    def show_details(self) -> None:
-        """Details pane for the active chunk (full suggestion view in U3)."""
-        item = self.document.chunks[self.active]
-        lines = {
-            "pending": "Not analyzed yet.",
-            "analyzing": "Analyzing…",
-            "clean": "No errors found in this chunk.",
-            "skipped": "Code block: not sent to the model.",
-            "error": f"Analysis failed: {item.error}",
+    def refresh_after_decision(self, sid: int) -> None:
+        """A decision changes its chunk and possibly the stale mark of the next one."""
+        chunk = self.document.suggestions[sid].chunk_id
+        for index in range(chunk, len(self.document.chunks)):
+            self.refresh_chunk(index)
+            if index > chunk and self.document.chunks[index].chunk.kind == "text":
+                break
+
+    def hints(self) -> str:
+        """What the user can do now (D-44): shown under every suggestion."""
+        if self.current is None or self.current not in self.document.suggestions:
+            return "n next pending · ↑↓ other chunks · click an underlined word"
+        s = self.document.suggestions[self.current]
+        if s.state == "pending" and self.document.blocked_by(s.id):
+            return ("b go to the blocking suggestion (then r to revert it) · "
+                    "i ignore this one · ←→ other words")
+        if s.state == "pending":
+            return "a accept · i ignore · e edit · ←→ other words · n next pending"
+        return "r revert (back to pending) · u undo last action · ←→ other words"
+
+    def update_controls(self) -> None:
+        """Grey out the buttons that cannot act on the current suggestion (D-44)."""
+        s = self.document.suggestions.get(self.current) if self.current is not None else None
+        pending = s is not None and s.state == "pending"
+        blocked = pending and bool(self.document.blocked_by(s.id))
+        enabled = {
+            "btn-accept": pending and not blocked, "btn-edit": pending and not blocked,
+            "btn-ignore": pending, "btn-revert": s is not None and not pending,
+            "btn-undo": self.document.can_undo,
         }
-        if item.state in lines:
-            text = lines[item.state]
-        else:
-            suggestions = [self.document.suggestions[s] for s in item.suggestion_ids]
-            text = "\n".join(f"• {s.suggestion.original!r} → {s.suggestion.replacement!r}"
-                             f"  [{s.suggestion.category}]" for s in suggestions)
-        self.query_one("#details", Static).update(text)
+        for button_id, on in enabled.items():
+            self.query_one(f"#{button_id}", Button).disabled = not on
+
+    def show_details(self) -> None:
+        """Details pane: the current suggestion, or the state of the active chunk."""
+        self.update_controls()
+        details = self.query_one("#details", Static)
+        item = self.document.chunks[self.active]
+        if self.current is None or self.current not in self.document.suggestions:
+            lines = {
+                "pending": "Not analyzed yet.",
+                "analyzing": "Analyzing…",
+                "clean": "No errors found in this chunk.",
+                "skipped": "Code block: not sent to the model.",
+                "error": f"Analysis failed: {item.error}",
+            }
+            text = Text(lines.get(item.state, "All suggestions of this chunk are decided."))
+            text.append("\nWhat you can do: " + self.hints(), style="italic")
+            details.update(text)
+            return
+        s = self.document.suggestions[self.current]
+        anchored = sorted((x for x in item.suggestion_ids
+                           if self.document.suggestions[x].anchored),
+                          key=lambda x: (self.document.edit_of(x).start, x))
+        hidden = len(item.suggestion_ids) - len(anchored)
+        header = (f"Suggestion {anchored.index(s.id) + 1}/{len(anchored)} · "
+                  f"{s.suggestion.category} · {s.suggestion.severity} · {s.state}")
+        if hidden:
+            header += f"  (+{hidden} not found in the text)"
+        text = Text(header + "\n", style="bold")
+        text.append(s.suggestion.original, style=STYLE_ACCEPTED)
+        text.append("  →  ")
+        replacement = s.edited_text if s.state == "edited" else s.suggestion.replacement
+        text.append(replacement, style=STYLE_APPLIED)
+        text.append("\n" + s.suggestion.explanation)
+        blockers = self.document.blocked_by(s.id)
+        if blockers:
+            names = ", ".join(repr(self.document.suggestions[b].suggestion.original)
+                              for b in blockers)
+            text.append(f"\nBlocked: it changes the same words as the accepted "
+                        f"suggestion {names}.", style="bold red")
+        text.append("\nWhat you can do: " + self.hints(), style="italic")
+        details.update(text)
 
     # --- background analysis (U2) ------------------------------------------------
     @work(thread=True, exclusive=True, group="analysis")
@@ -223,37 +416,127 @@ class EmendatioApp(App):
     def _finish_chunk(self, index: int, result: AnalysisResult,
                       anchors: list[Anchor], context: str) -> None:
         self.document.set_analysis(index, result, anchors, context)
+        if index == self.active and self.current is None:
+            self.current = self.first_suggestion_of(index)
         self.refresh_chunk(index)
 
     def _fail_chunk(self, index: int, message: str) -> None:
         self.document.set_error(index, message)
         self.refresh_chunk(index)
 
-    # --- commands (buttons and keys share the same actions) -----------------
+    # --- commands (buttons and keys share the same actions, U3) --------------------
     def on_button_pressed(self, event: Button.Pressed) -> None:
         action = {button_id: action for button_id, _, _, action in TOOLBAR}[event.button.id]
         getattr(self, f"action_{action}")()          # same method as the key binding
 
-    def _not_yet(self, name: str) -> None:
-        self.notify(f"'{name}' arrives in a next step (U3/U5).", timeout=2)
+    def _current_or_warn(self) -> int | None:
+        if self.current is None:
+            self.notify("No suggestion selected.", timeout=2)
+        return self.current
+
+    def _decide(self, method, *args) -> None:
+        """Apply a decision on the current suggestion, then go to the next pending one."""
+        sid = self._current_or_warn()
+        if sid is None:
+            return
+        if self.document.suggestions[sid].state != "pending":
+            self.notify("Already decided: use Revert (r) to change it.", timeout=3)
+            return
+        try:
+            method(sid, *args)
+        except DocumentError as error:
+            self.notify(str(error), severity="error", timeout=4)
+            return
+        self.refresh_after_decision(sid)
+        following = self.document.next_suggestion(sid)
+        self.set_current(following if following is not None else sid)
+        if following is None:
+            self.notify("No more pending suggestions after this one.", timeout=2)
 
     def action_accept(self) -> None:
-        self._not_yet("accept")
+        self._decide(self.document.accept)
 
     def action_ignore(self) -> None:
-        self._not_yet("ignore")
+        self._decide(self.document.reject)
 
     def action_edit(self) -> None:
-        self._not_yet("edit")
+        sid = self._current_or_warn()
+        if sid is None:
+            return
+        s = self.document.suggestions[sid]
+        if s.state != "pending":
+            self.notify("Already decided: use Revert (r) to change it.", timeout=3)
+            return
+
+        def done(replacement: str | None) -> None:
+            if replacement is not None:
+                self._decide(self.document.edit, replacement)
+
+        self.push_screen(EditScreen(s.suggestion.original, s.suggestion.replacement), done)
 
     def action_undo(self) -> None:
-        self._not_yet("undo")
+        sid = self.document.undo()
+        if sid is None:
+            self.notify("Nothing to undo.", timeout=2)
+            return
+        self.refresh_after_decision(sid)
+        self.set_current(sid)
 
-    def action_previous(self) -> None:
-        self._not_yet("previous")
+    def action_revert(self) -> None:
+        sid = self._current_or_warn()
+        if sid is None:
+            return
+        try:
+            self.document.revert(sid)
+        except DocumentError as error:
+            self.notify(str(error), timeout=3)
+            return
+        self.refresh_after_decision(sid)
+        self.set_current(sid)
+
+    def action_select(self, sid: int) -> None:
+        """Click on a highlighted word (either pane) selects its suggestion (D-44)."""
+        if sid in self.document.suggestions:
+            self.set_current(sid)
 
     def action_next(self) -> None:
-        self._not_yet("next")
+        """Next *pending* suggestion, crossing chunks (aspell jump)."""
+        following = self.document.next_suggestion(self.current)
+        if following is None:
+            self.notify("No more pending suggestions.", timeout=2)
+        else:
+            self.set_current(following)
+
+    def action_previous(self) -> None:
+        """Previous *pending* suggestion."""
+        if self.current is None:
+            self.notify("No suggestion selected.", timeout=2)
+            return
+        earlier = self.document.previous_suggestion(self.current, only_pending=True)
+        if earlier is None:
+            self.notify("No pending suggestion before this one.", timeout=2)
+        else:
+            self.set_current(earlier)
+
+    def action_step(self, direction: int) -> None:
+        """←/→: previous/next suggestion of any state, word by word (D-44)."""
+        if self.current is None:
+            target = self.document.next_suggestion(None, only_pending=False)
+        elif direction > 0:
+            target = self.document.next_suggestion(self.current, only_pending=False)
+        else:
+            target = self.document.previous_suggestion(self.current, only_pending=False)
+        if target is None:
+            self.notify("No other suggestion in this direction.", timeout=2)
+        else:
+            self.set_current(target)
+
+    def action_goto_blocker(self) -> None:
+        blockers = self.document.blocked_by(self.current) if self.current is not None else []
+        if not blockers:
+            self.notify("This suggestion is not blocked.", timeout=2)
+        else:
+            self.set_current(blockers[0])
 
     def action_save(self) -> None:
-        self._not_yet("save")
+        self.notify("'save' arrives in step U5.", timeout=2)

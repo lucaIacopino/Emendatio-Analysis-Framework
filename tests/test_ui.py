@@ -2,7 +2,7 @@
 
 import asyncio
 
-from textual.widgets import ListView
+from textual.widgets import Input, ListView
 
 from core.chunking import chunk_document
 from core.document import Document
@@ -70,12 +70,12 @@ def test_text_with_brackets_is_shown_literally():
 
 def test_every_toolbar_button_has_a_key_and_the_same_action():
     from ui.app import TOOLBAR
-    bound = {b[1] for b in EmendatioApp.BINDINGS}
+    bound = {getattr(b, 'action', None) or b[1] for b in EmendatioApp.BINDINGS}
     assert all(action in bound for _, _, _, action in TOOLBAR)
 
     async def check(app, pilot):
-        await pilot.press("a")                           # key
-        await pilot.click("#btn-accept")                 # button
+        await pilot.press("s")                           # key
+        await pilot.click("#btn-save")                   # button
         await pilot.pause()
         assert len(app._notifications) == 2              # same action, twice
     run(check)
@@ -149,3 +149,152 @@ def test_model_server_down_stops_the_analysis():
             states = [c.state for c in document.chunks]
             assert states == ["error", "pending", "skipped", "pending"]   # stopped at once
     asyncio.run(main())
+
+
+# --- U3: suggestions and commands ------------------------------------------------
+U3_SOURCE = ("The results shows that the the method works.\n\n"
+             "Our experiments was repeated twice on each dataset.\n")
+FIXES = {"results shows": "results show", "the the": "the",
+         "experiments was": "experiments were", "shows that": "indicates that"}
+
+
+def u3_analyzer(context, target):
+    found = [Suggestion(original=o, replacement=r, category="grammar", severity="error",
+                        explanation=f"fix {o}") for o, r in FIXES.items() if o in target]
+    return AnalysisResult(has_errors=bool(found), suggestions=found), \
+        anchor_suggestions(target, found)
+
+
+def run_u3(test):
+    async def main():
+        document = Document(U3_SOURCE, chunk_document(U3_SOURCE, 1, 200))
+        app = EmendatioApp(document, "md", "t.md", "m", analyzer=u3_analyzer)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            await test(app, pilot, document)
+    asyncio.run(main())
+
+
+def test_first_suggestion_is_current_and_highlighted():
+    async def check(app, pilot, doc):
+        s = doc.suggestions[app.current]
+        assert s.suggestion.original == "results shows"          # first in the text
+        assert "Suggestion 1/3" in str(app.query_one("#details").render())
+        spans = app.original_text(0).spans
+        assert any("on #c0392b" in str(sp.style) for sp in spans)  # current: strong red
+    run_u3(check)
+
+
+def test_accept_moves_to_next_and_updates_the_corrected_pane():
+    async def check(app, pilot, doc):
+        first = app.current
+        await pilot.press("a")
+        await pilot.pause()
+        assert doc.suggestions[first].state == "accepted"
+        assert app.current != first
+        assert "results show that" in str(app.query_one("#corr-0").render())
+    run_u3(check)
+
+
+def test_conflict_is_blocked_and_explained():
+    async def check(app, pilot, doc):
+        await pilot.press("a")                     # accept "results shows" -> "results show"
+        await pilot.pause()
+        conflicting = [s.id for s in doc.suggestions.values()
+                       if s.suggestion.original == "shows that"][0]
+        app.set_current(conflicting)
+        await pilot.pause()
+        assert "Blocked" in str(app.query_one("#details").render())
+        await pilot.press("a")                     # refused, stays pending
+        assert doc.suggestions[conflicting].state == "pending"
+    run_u3(check)
+
+
+def test_ignore_undo_and_revert():
+    async def check(app, pilot, doc):
+        first = app.current
+        await pilot.press("i")
+        assert doc.suggestions[first].state == "rejected"
+        await pilot.press("u")
+        assert doc.suggestions[first].state == "pending" and app.current == first
+        await pilot.press("a")                     # accept: moves to the next one
+        assert app.current != first
+        await pilot.press("left", "left")          # back word by word: "shows that"
+        assert app.current == first                # starts at the same word, in between
+        await pilot.press("r")
+        assert doc.suggestions[first].state == "pending"
+    run_u3(check)
+
+
+def test_edit_opens_a_dialog_and_applies_the_text():
+    async def check(app, pilot, doc):
+        first = app.current
+        await pilot.press("e")
+        await pilot.pause()
+        field = app.screen.query_one("#edit-input", Input)
+        field.value = "results indicate"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert doc.suggestions[first].state == "edited"
+        assert doc.chunk_text(0).startswith("The results indicate that")
+    run_u3(check)
+
+
+def test_next_crosses_chunks_and_sets_the_active_chunk():
+    async def check(app, pilot, doc):
+        await pilot.press("n", "n", "n")           # 3 suggestions in chunk 0 -> 1 in chunk 1
+        await pilot.pause()
+        assert doc.suggestions[app.current].suggestion.original == "experiments was"
+        assert app.active == 1
+    run_u3(check)
+
+
+# --- U3 refinements: hints, button states, clicks, word navigation (D-44) ----------
+def test_hints_and_buttons_follow_the_situation():
+    async def check(app, pilot, doc):
+        assert "a accept" in str(app.query_one("#details").render())
+        assert not app.query_one("#btn-accept").disabled
+        assert app.query_one("#btn-revert").disabled
+        first = app.current
+        await pilot.press("a")
+        conflicting = [s.id for s in doc.suggestions.values()
+                       if s.suggestion.original == "shows that"][0]
+        app.set_current(conflicting)
+        await pilot.pause()
+        details = str(app.query_one("#details").render())
+        assert "b go to the blocking suggestion" in details
+        assert app.query_one("#btn-accept").disabled and not app.query_one("#btn-ignore").disabled
+        await pilot.press("b")                      # jumps to the blocker
+        assert app.current == first
+        assert "r revert" in str(app.query_one("#details").render())
+        assert not app.query_one("#btn-revert").disabled
+    run_u3(check)
+
+
+def test_left_right_visit_decided_suggestions_while_n_skips_them():
+    async def check(app, pilot, doc):
+        first = app.current
+        await pilot.press("i")                      # ignored -> moves on
+        await pilot.press("p")                      # previous *pending*: not the ignored one
+        assert app.current != first
+        await pilot.press("left")                   # word by word: the ignored one too
+        while app.current != first and doc.previous_suggestion(app.current) is not None:
+            await pilot.press("left")
+        assert app.current == first
+    run_u3(check)
+
+
+def test_clicking_a_highlighted_word_selects_it_in_both_panes():
+    async def check(app, pilot, doc):
+        target = [s.id for s in doc.suggestions.values()
+                  if s.suggestion.original == "the the"][0]
+        for pane in ("orig", "corr"):
+            app.set_current(None)
+            widget = app.query_one(f"#{pane}-0")
+            line = widget.render_line(0).text
+            x = line.index("the the") + 5            # second "the": the effective edit
+            await pilot.click(f"#{pane}-0", offset=(x, 0))
+            await pilot.pause()
+            assert app.current == target, pane
+    run_u3(check)
