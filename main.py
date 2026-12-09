@@ -21,6 +21,7 @@ from evaluation.runlog import RunLogger
 from llm.analyze import AnalysisError, analyze
 from llm.config import load_config
 from ui.app import Analyzer, EmendatioApp
+from ui.looks import LookError, resolve_look
 
 REPO_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = REPO_DIR / "config" / "default.toml"
@@ -112,6 +113,13 @@ def main() -> int:
     if warning:
         print(f"Warning: {warning}")
 
+    ui = config.get("ui", {})
+    try:
+        look, mode = resolve_look(ui.get("look"), ui.get("mode"))   # D-47
+    except LookError as error:
+        print(f"Error in config/default.toml [ui]: {error}")
+        return 1
+
     # Command-line values change the configuration in memory only (D-39).
     config["document"]["format"] = doc_format
     config["document"]["language"] = language
@@ -125,7 +133,7 @@ def main() -> int:
         label = args.file.stem if args.file is not None else "sample"
         analyzer = make_analyzer(config, RunLogger(config, label=label))
     EmendatioApp(document, doc_format, file_label, f"{model} · {language}",
-                 analyzer=analyzer).run()
+                 analyzer=analyzer, look=look.name, mode=mode).run()
     return 0
 
 

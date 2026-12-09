@@ -25,6 +25,10 @@ num_ctx = 4096               # context window in tokens (Ollama default)
 language = "English"         # language of the text to proofread (--lang)
 format = "md"                # "md" | "txt" | later "tex" (--format)
 
+[ui]
+look = "cards"               # visual style: "cards" | "linear" | "paper" | "glass" | "studio" (D-47)
+mode = "dark"                # "dark" | "light"; Ctrl+P switches theme while the app runs
+
 [chunking]
 min_words = 40               # merge short paragraphs up to this size (D-26)
 max_words = 200              # split longer paragraphs at sentence ends (D-26); both provisional until Q-03

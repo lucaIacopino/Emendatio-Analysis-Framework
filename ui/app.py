@@ -1,6 +1,7 @@
 """Textual user interface.
 
 U1: layout and navigation · U2: background analysis · U3: suggestions and commands.
+Style review: five selectable looks, dark and light (ui/looks.py, D-47).
 
 Layout (D-09, D-15, D-41):
 - header: file, model, counters;
@@ -32,6 +33,7 @@ from core.anchor import Anchor
 from core.document import ChunkItem, Document, DocumentError
 from llm.analyze import AnalysisError
 from llm.schema import AnalysisResult
+from ui.looks import ALL_CSS, HIGHLIGHT, resolve_look
 from ui.render import render_source
 
 Analyzer = Callable[[str, str], tuple[AnalysisResult, list[Anchor]]]
@@ -52,16 +54,10 @@ TOOLBAR = [   # (button id, label, key, action) - every button has a key (D-41)
     ("btn-save", "Save", "s", "save"),
 ]
 
-# Highlight colours (D-45; exact tones to be tuned in the style review):
-# red = original words that change, green = new words, yellow = not decided yet,
-# blue = kept as written (ignored); strong = the suggestion being reviewed,
-# soft = already decided.
-STYLE_CURRENT_LEFT = "bold #ffffff on #c0392b"      # current, original words
-STYLE_CURRENT_RIGHT = "bold #000000 on #5fb35f"     # current, corrected words
-STYLE_PENDING = "underline #e5c07b"                 # not decided yet (left)
-STYLE_ACCEPTED = "strike #e06c75"                   # replaced by a decision (left)
-STYLE_APPLIED = "#98c379"                           # inserted by a decision (right)
-STYLE_KEPT = "#61afef"                              # ignored: kept as written (both)
+# Highlight colours (D-45): red = original words that change, green = new words,
+# yellow = not decided yet, blue = kept as written (ignored); strong = the
+# suggestion being reviewed, soft = already decided. The tones depend on the
+# mode (dark / light) and live in ui/looks.py with the visual styles (D-47).
 
 
 def chunk_label(index: int, item: ChunkItem, document: Document) -> str:
@@ -131,7 +127,7 @@ class EmendatioApp(App):
     #sidebar .clean, #sidebar .reviewed { color: $success; }
     #sidebar .error { color: $error; }
     #sidebar .skipped { color: $text-muted; }
-    """
+    """ + ALL_CSS      # every look, each scoped to its own App class (D-47)
     # Letter commands work in lower and upper case (Caps Lock on, D-46).
     BINDINGS = [Binding(f"{key},{key.upper()}", action, label.strip("◀▶ "), key_display=key)
                 for _, label, key, action in TOOLBAR] + [
@@ -144,8 +140,11 @@ class EmendatioApp(App):
     ]
 
     def __init__(self, document: Document, doc_format: str, file_label: str,
-                 model_label: str, analyzer: Analyzer | None = None):
+                 model_label: str, analyzer: Analyzer | None = None,
+                 look: str | None = None, mode: str | None = None):
         super().__init__()
+        self.look, self.mode = resolve_look(look, mode)   # visual style (D-47)
+        self.hl = HIGHLIGHT[self.mode]                     # highlight tones for the mode
         self.document = document
         self.doc_format = doc_format
         self.analyzer = analyzer            # None: no analysis (UI only)
@@ -155,10 +154,11 @@ class EmendatioApp(App):
 
     # --- layout ------------------------------------------------------------
     def compose(self) -> ComposeResult:
-        yield Header()
+        yield Header(icon=self.look.icon)
         with Horizontal(id="toolbar"):
             for button_id, label, key, _ in TOOLBAR:
-                yield Button(f"{label} ({key})", id=button_id, compact=True)
+                yield Button(self.look.label.format(label=label, key=key),
+                             id=button_id, compact=True)
         with Horizontal(id="body"):
             yield ListView(*[ListItem(Label(chunk_label(i, c, self.document)),
                                       id=f"side-{i}", classes=c.state)
@@ -176,6 +176,12 @@ class EmendatioApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
+        self.register_theme(self.look.dark)
+        self.register_theme(self.look.light)
+        self.add_class(self.look.css_class)
+        self.theme = self.look.theme(self.mode).name
+        # Ctrl+P can switch to any theme: the highlights follow its mode (D-47).
+        self.theme_changed_signal.subscribe(self, self.on_theme_changed)
         self.query_one("#original").border_title = "Original"
         self.query_one("#corrected").border_title = "Corrected"
         self.query_one("#sidebar").border_title = "Chunks"
@@ -186,6 +192,17 @@ class EmendatioApp(App):
         self.refresh_status()
         if self.analyzer is not None:
             self.analyze_all()
+
+    def on_theme_changed(self, theme) -> None:
+        """New theme (e.g. from Ctrl+P): pick the highlight tones for its mode."""
+        mode = "dark" if theme.dark else "light"
+        if mode == self.mode:
+            return
+        self.mode, self.hl = mode, HIGHLIGHT[mode]
+        for index in range(len(self.document.chunks)):
+            self.query_one(f"#orig-{index}", Static).update(self.original_text(index))
+            self.query_one(f"#corr-{index}", Static).update(self.corrected_text(index))
+        self.show_details()
 
     # --- texts with highlights (U3) --------------------------------------------
     @staticmethod
@@ -206,10 +223,10 @@ class EmendatioApp(App):
             if edit is None:
                 continue
             state = self.document.suggestions[sid].state
-            style = {"pending": STYLE_PENDING, "rejected": STYLE_KEPT}.get(
-                state, STYLE_ACCEPTED)
+            style = {"pending": self.hl["pending"], "rejected": self.hl["kept"]}.get(
+                state, self.hl["accepted"])
             if sid == self.current:
-                style = STYLE_CURRENT_LEFT
+                style = self.hl["current_left"]
             start, end = edit.start - item.chunk.start, edit.end - item.chunk.start
             if start == end:                       # pure insertion: mark the next char
                 end = min(start + 1, len(item.chunk.text))
@@ -223,13 +240,13 @@ class EmendatioApp(App):
             if sid is None:
                 text.append(piece)
             else:
-                text.append(piece, style=self._clickable(STYLE_APPLIED, sid))
+                text.append(piece, style=self._clickable(self.hl["applied"], sid))
         for sid in self.document.chunks[index].suggestion_ids:   # every word clickable
             span = self.document.corrected_span(sid)
             if span is not None and span[0] < span[1]:
                 state = self.document.suggestions[sid].state
-                style = {"pending": STYLE_PENDING,              # yellow: still to decide
-                         "rejected": STYLE_KEPT}.get(state, "")  # blue: kept as written
+                style = {"pending": self.hl["pending"],          # yellow: still to decide
+                         "rejected": self.hl["kept"]}.get(state, "")  # blue: kept as written
                 text.stylize(self._clickable(style, sid), *span)
         if self.current is not None and self.current in self.document.suggestions \
                 and self.document.suggestions[self.current].chunk_id == index:
@@ -238,7 +255,7 @@ class EmendatioApp(App):
                 start, end = span
                 if start == end:                   # deletion: mark the next char
                     end = min(start + 1, len(text.plain))
-                text.stylize(self._clickable(STYLE_CURRENT_RIGHT, self.current), start, end)
+                text.stylize(self._clickable(self.hl["current_right"], self.current), start, end)
         return text
 
     # --- active chunk and current suggestion --------------------------------------
@@ -375,10 +392,10 @@ class EmendatioApp(App):
         if hidden:
             header += f"  (+{hidden} not found in the text)"
         text = Text(header + "\n", style="bold")
-        text.append(s.suggestion.original, style=STYLE_ACCEPTED)
+        text.append(s.suggestion.original, style=self.hl["accepted"])
         text.append("  →  ")
         replacement = s.edited_text if s.state == "edited" else s.suggestion.replacement
-        text.append(replacement, style=STYLE_APPLIED)
+        text.append(replacement, style=self.hl["applied"])
         text.append("\n" + s.suggestion.explanation)
         blockers = self.document.blocked_by(s.id)
         if blockers:
