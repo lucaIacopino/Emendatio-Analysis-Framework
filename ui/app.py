@@ -25,7 +25,7 @@ from typing import Callable
 from rich.style import Style
 from rich.text import Text
 from textual import work
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
@@ -37,6 +37,7 @@ from core.document import ChunkItem, Document, DocumentError, save_corrected
 from llm.analyze import AnalysisError, ProviderError
 from llm.schema import AnalysisResult
 from ui.looks import ALL_CSS, HIGHLIGHT, resolve_look
+from ui.settings import SettingsScreen
 from ui.render import render_source
 
 Analyzer = Callable[[str, str], tuple[AnalysisResult, list[Anchor]]]
@@ -222,6 +223,7 @@ class EmendatioApp(App):
         # Priority, otherwise the focused sidebar would scroll itself.
         Binding("pagedown", "scroll_page(1)", "Scroll", show=False, priority=True),
         Binding("pageup", "scroll_page(-1)", "Scroll", show=False, priority=True),
+        Binding("o,O", "settings", "Settings", key_display="o"),
         Binding("q,Q", "quit", "Quit", key_display="q"),
     ]
 
@@ -268,10 +270,7 @@ class EmendatioApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.register_theme(self.look.dark)
-        self.register_theme(self.look.light)
-        self.add_class(self.look.css_class)
-        self.theme = self.look.theme(self.mode).name
+        self.apply_look(self.look.name, self.mode, redraw=False)
         # Ctrl+P can switch to any theme: the highlights follow its mode (D-47).
         self.theme_changed_signal.subscribe(self, self.on_theme_changed)
         self.query_one("#original").border_title = "Original"
@@ -290,6 +289,39 @@ class EmendatioApp(App):
         if self.analyzer is not None:
             self.request_analysis(i for i, c in enumerate(self.document.chunks)
                                   if c.state == "pending")
+
+    def apply_look(self, name: str, mode: str, redraw: bool = True) -> None:
+        """Switch look and mode while the app runs (settings preview, D-52)."""
+        look, mode = resolve_look(name, mode)
+        self.remove_class(self.look.css_class)
+        self.look = look
+        self.register_theme(look.dark)
+        self.register_theme(look.light)
+        self.add_class(look.css_class)
+        self.theme = look.theme(mode).name
+        self.mode, self.hl = mode, HIGHLIGHT[mode]
+        self.query_one(Header).icon = look.icon
+        for button_id, label, key, _ in TOOLBAR:
+            self.query_one(f"#{button_id}", Button).label = look.label.format(
+                label=label, key=key_label(key))
+        # Button widths changed: measure again once the new CSS is laid out.
+        # One refresh applies the new styles, the next lays the buttons out:
+        # measuring after only one would read the widths of the old look.
+        self.toolbar_width = None
+        self.call_after_refresh(self.call_after_refresh, self.fit_toolbar)
+        if redraw:
+            for index in range(len(self.document.chunks)):
+                self.update_chunk_views(index)
+            self.show_details()
+
+    def action_settings(self) -> None:
+        """o: settings dialog (look and mode), also in the Ctrl+P palette."""
+        self.push_screen(SettingsScreen())
+
+    def get_system_commands(self, screen):
+        yield from super().get_system_commands(screen)
+        yield SystemCommand("Settings", "Look and mode of Emendatio (key o)",
+                            self.action_settings)
 
     def on_theme_changed(self, theme) -> None:
         """New theme (e.g. from Ctrl+P): pick the highlight tones for its mode."""

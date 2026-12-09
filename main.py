@@ -22,6 +22,7 @@ from llm.analyze import AnalysisError, analyze
 from llm.config import load_config
 from ui.app import Analyzer, EmendatioApp
 from ui.looks import LookError, resolve_look
+from ui.settings import load_user_settings, ui_preferences, user_settings_path
 
 REPO_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = REPO_DIR / "config" / "default.toml"
@@ -85,6 +86,26 @@ def make_analyzer(config: dict, logger: RunLogger) -> Analyzer:
     return analyzer
 
 
+def choose_look(config: dict):
+    """Look and mode: the user's settings (chosen in the app) over config/default.toml.
+
+    A wrong value in the user file only gives a warning (it was written by an
+    older version, or by hand): the app starts with the repository defaults.
+    """
+    settings, warning = load_user_settings()
+    if warning:
+        print(f"Warning: {warning}")
+    ui = ui_preferences(config, settings)
+    try:
+        return resolve_look(ui.get("look"), ui.get("mode"))
+    except LookError as error:
+        if not settings:
+            raise                                   # the error is in default.toml
+        print(f"Warning: {user_settings_path()}: {error} Using config/default.toml.")
+        defaults = config.get("ui", {})
+        return resolve_look(defaults.get("look"), defaults.get("mode"))
+
+
 def main() -> int:
     args = parse_args()
     config = load_config(CONFIG_FILE)
@@ -113,9 +134,8 @@ def main() -> int:
     if warning:
         print(f"Warning: {warning}")
 
-    ui = config.get("ui", {})
     try:
-        look, mode = resolve_look(ui.get("look"), ui.get("mode"))   # D-47
+        look, mode = choose_look(config)                             # D-47, D-52
     except LookError as error:
         print(f"Error in config/default.toml [ui]: {error}")
         return 1
