@@ -2,6 +2,7 @@
 
 U1: layout and navigation · U2: background analysis · U3: suggestions and commands.
 Style review: five selectable looks, dark and light (ui/looks.py, D-47).
+U4: per-chunk synchronized scrolling (D-14, D-48).
 
 Layout (D-09, D-15, D-41):
 - header: file, model, counters;
@@ -74,6 +75,16 @@ def chunk_label(index: int, item: ChunkItem, document: Document) -> str:
 class ChunkView(Static):
     """One chunk in a pane; a click on a highlighted word selects its suggestion."""
 
+    _last_width = 0
+
+    def on_resize(self, event) -> None:
+        """New width (terminal resized, scrollbar shown): the text wraps differently,
+        so the chunk must be aligned again (D-14). Height changes are ignored:
+        they are caused by the alignment itself."""
+        if event.size.width != self._last_width:
+            self._last_width = event.size.width
+            self.app.align_chunk(int(self.id.split("-")[1]))
+
     def on_click(self, event) -> None:
         sid = event.style.meta.get("suggestion") if event.style else None
         if sid is not None:
@@ -136,6 +147,10 @@ class EmendatioApp(App):
         Binding("right,l,L", "step(1)", "Next word", show=False),
         Binding("left,h,H", "step(-1)", "Prev word", show=False),
         Binding("b,B", "goto_blocker", "Blocker", show=False),
+        # Free reading: scroll both panes without changing the active chunk (D-48).
+        # Priority, otherwise the focused sidebar would scroll itself.
+        Binding("pagedown", "scroll_page(1)", "Scroll", show=False, priority=True),
+        Binding("pageup", "scroll_page(-1)", "Scroll", show=False, priority=True),
         Binding("q,Q", "quit", "Quit", key_display="q"),
     ]
 
@@ -186,6 +201,10 @@ class EmendatioApp(App):
         self.query_one("#corrected").border_title = "Corrected"
         self.query_one("#sidebar").border_title = "Chunks"
         self.query_one("#details").border_title = "Suggestion"
+        # Synchronized scrolling (D-14): the panes follow each other (D-48).
+        original, corrected = self.query_one("#original"), self.query_one("#corrected")
+        self.watch(original, "scroll_y", lambda y: self._follow(corrected, y), init=False)
+        self.watch(corrected, "scroll_y", lambda y: self._follow(original, y), init=False)
         if self.document.chunks:
             self.set_active(0)
         self.query_one("#sidebar").focus()      # arrow keys move between chunks
@@ -200,9 +219,49 @@ class EmendatioApp(App):
             return
         self.mode, self.hl = mode, HIGHLIGHT[mode]
         for index in range(len(self.document.chunks)):
-            self.query_one(f"#orig-{index}", Static).update(self.original_text(index))
-            self.query_one(f"#corr-{index}", Static).update(self.corrected_text(index))
+            self.update_chunk_views(index)
         self.show_details()
+
+    # --- synchronized scrolling (U4, D-14, D-48) --------------------------------
+    def update_chunk_views(self, index: int) -> None:
+        """Redraw chunk `index` in both panes, then align its height."""
+        self.query_one(f"#orig-{index}", Static).update(self.original_text(index))
+        self.query_one(f"#corr-{index}", Static).update(self.corrected_text(index))
+        self.align_chunk(index)
+
+    def align_chunk(self, index: int) -> None:
+        """Give chunk `index` the height of its longer version in both panes (D-14).
+
+        The natural height of each version is the number of lines of its text
+        wrapped at the current width (computed by Textual, as for layout).
+        With equal heights for every chunk, the two panes have the same total
+        height, so the same scroll position shows the same chunks.
+        """
+        views = [self.query_one(f"#{pane}-{index}", ChunkView) for pane in ("orig", "corr")]
+        heights = []
+        for view in views:
+            width = view.content_size.width
+            if width <= 0:                 # not laid out yet: on_resize will call again
+                return
+            text_height = view.get_content_height(view.size, view.size, width)
+            heights.append(text_height + view.styles.gutter.height)
+        height = max(heights)
+        for view in views:
+            view.styles.height = height
+
+    @staticmethod
+    def _follow(pane, y: float) -> None:
+        """Scroll `pane` to `y` (no loop: when it already is there, nothing happens)."""
+        if pane.scroll_y != y:
+            pane.scroll_to(y=y, animate=False)
+
+    def action_scroll_page(self, direction: int) -> None:
+        """PgDn / PgUp: scroll both panes by one page; the active chunk stays."""
+        pane = self.query_one("#original", VerticalScroll)
+        if direction > 0:
+            pane.scroll_page_down(animate=False)
+        else:
+            pane.scroll_page_up(animate=False)
 
     # --- texts with highlights (U3) --------------------------------------------
     @staticmethod
@@ -295,8 +354,7 @@ class EmendatioApp(App):
             if chunk != self.active:
                 self.set_active(chunk, pick_suggestion=False)
         for chunk in chunks:
-            self.query_one(f"#orig-{chunk}", Static).update(self.original_text(chunk))
-            self.query_one(f"#corr-{chunk}", Static).update(self.corrected_text(chunk))
+            self.update_chunk_views(chunk)
         self.show_details()
 
     def action_chunk(self, step: int) -> None:
@@ -326,8 +384,7 @@ class EmendatioApp(App):
         side = self.query_one(f"#side-{index}", ListItem)
         side.set_classes(item.state)
         side.query_one(Label).update(chunk_label(index, item, self.document))
-        self.query_one(f"#orig-{index}", Static).update(self.original_text(index))
-        self.query_one(f"#corr-{index}", Static).update(self.corrected_text(index))
+        self.update_chunk_views(index)
         if index == self.active:
             self.show_details()
         self.refresh_status()
@@ -343,7 +400,8 @@ class EmendatioApp(App):
     def hints(self) -> str:
         """What the user can do now (D-44): shown under every suggestion."""
         if self.current is None or self.current not in self.document.suggestions:
-            return "n next pending · ↑↓ other chunks · click an underlined word"
+            return ("n next pending · ↑↓ other chunks · PgUp/PgDn scroll · "
+                    "click an underlined word")
         s = self.document.suggestions[self.current]
         if s.state == "pending" and self.document.blocked_by(s.id):
             return ("b go to the blocking suggestion (then r to revert it) · "
