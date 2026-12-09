@@ -188,6 +188,28 @@ def test_reanalysis_reports_applied_suggestions_that_disappeared():
     assert doc.stale_chunks() == [2]                # so the next chunk is stale
 
 
+def test_corrected_segments_mark_the_applied_changes():
+    doc = make_document()
+    a, b = analyze(doc, 0, [sug("results shows", "results show"), sug("the the", "the")])
+    doc.accept(a)
+    doc.accept(b)
+    segments = doc.corrected_segments(0)
+    assert "".join(text for text, _ in segments) == doc.chunk_text(0)
+    assert [text for text, sid in segments if sid == a] == ["show"]
+    assert doc.edit_of(a).start == SOURCE.index("shows")
+
+
+def test_corrected_span_follows_the_shifts_of_earlier_changes():
+    doc = make_document()
+    a, b = analyze(doc, 0, [sug("results shows", "results show"), sug("more faster", "faster")])
+    text_span = lambda sid: doc.chunk_text(0)[slice(*doc.corrected_span(sid))]
+    assert text_span(b) == "more "                  # pending: the original words
+    doc.accept(a)                                   # 'shows' -> 'show': one char shorter
+    assert text_span(a) == "show"                   # applied: the new words
+    assert text_span(b) == "more "                  # still found after the shift
+    assert doc.can_undo
+
+
 # --- navigation, summary, saving -----------------------------------------------
 def test_navigation_follows_the_text_order():
     doc = make_document()

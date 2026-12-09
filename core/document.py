@@ -251,6 +251,36 @@ class Document:
                 if other.id != item.id and other.state in APPLIED
                 and self._edit_of(other).touches(edit)]
 
+    def edit_of(self, sid: int) -> Edit | None:
+        """Effective edit of a suggestion in source coordinates (for highlighting)."""
+        return self._edit_of(self.suggestions[sid])
+
+    def corrected_span(self, sid: int) -> tuple[int, int] | None:
+        """Where a suggestion is in the *current* text of its chunk (start, end).
+
+        Applied: the text it inserted. Not applied: its words, which are still
+        there, shifted by the applied edits that come before them.
+        """
+        item = self.suggestions[sid]
+        edit = self._edit_of(item)
+        if edit is None:
+            return None
+        chunk_start = self.chunks[item.chunk_id].chunk.start
+        shift = 0
+        for other in self.suggestions.values():
+            if other.id == sid or other.state not in APPLIED or other.chunk_id != item.chunk_id:
+                continue
+            e = self._edit_of(other)
+            if e.end <= edit.start and not (e.start == e.end == edit.start and other.id > sid):
+                shift += len(e.text) - (e.end - e.start)
+        start = edit.start - chunk_start + shift
+        length = len(edit.text) if item.state in APPLIED else edit.end - edit.start
+        return start, start + length
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
     def blocked_by(self, sid: int) -> list[int]:
         """For a pending suggestion: the applied suggestions that block it."""
         item = self.suggestions[sid]
@@ -272,6 +302,24 @@ class Document:
         """Current text of a chunk: original + applied suggestions of that chunk."""
         c = self.chunks[chunk_id].chunk
         return self._apply(c.text, c.start, self._applied_edits(c.start, c.end))
+
+    def corrected_segments(self, chunk_id: int) -> list[tuple[str, int | None]]:
+        """Current text of a chunk as pieces: (text, None) unchanged,
+        (text, suggestion id) inserted by an applied suggestion (for highlighting)."""
+        c = self.chunks[chunk_id].chunk
+        applied = sorted(((self._edit_of(s), s.id) for s in self.suggestions.values()
+                          if s.state in APPLIED and s.chunk_id == chunk_id),
+                         key=lambda pair: pair[0].start)
+        segments, pos = [], c.start
+        for edit, sid in applied:
+            if edit.start > pos:
+                segments.append((self.source[pos:edit.start], None))
+            if edit.text:
+                segments.append((edit.text, sid))
+            pos = edit.end
+        if pos < c.end:
+            segments.append((self.source[pos:c.end], None))
+        return segments
 
     def corrected_text(self) -> str:
         """The whole document with every applied suggestion."""
@@ -326,23 +374,25 @@ class Document:
         return counts
 
     # --- navigation (aspell-style) ----------------------------------------
+    def _position(self, sid: int) -> tuple[int, int]:
+        """Order of a suggestion in the text: (start of its edit, id) - ties by id."""
+        return self._edit_of(self.suggestions[sid]).start, sid
+
     def _ordered(self, only_pending: bool) -> list[int]:
-        items = [s for s in self.suggestions.values() if s.anchored
+        items = [s.id for s in self.suggestions.values() if s.anchored
                  and (s.state == "pending" or not only_pending)]
-        return [s.id for s in sorted(items, key=lambda s: self._edit_of(s).start)]
+        return sorted(items, key=self._position)
 
     def next_suggestion(self, after: int | None = None, only_pending: bool = True) -> int | None:
         ids = self._ordered(only_pending)
         if after is None or after not in self.suggestions:
             return ids[0] if ids else None
-        pos = self._edit_of(self.suggestions[after]).start
-        later = [i for i in ids if self._edit_of(self.suggestions[i]).start > pos]
+        later = [i for i in ids if self._position(i) > self._position(after)]
         return later[0] if later else None
 
     def previous_suggestion(self, before: int, only_pending: bool = False) -> int | None:
-        ids = self._ordered(only_pending)
-        pos = self._edit_of(self.suggestions[before]).start
-        earlier = [i for i in ids if self._edit_of(self.suggestions[i]).start < pos]
+        earlier = [i for i in self._ordered(only_pending)
+                   if self._position(i) < self._position(before)]
         return earlier[-1] if earlier else None
 
 
