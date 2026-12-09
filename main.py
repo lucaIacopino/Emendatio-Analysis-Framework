@@ -1,114 +1,32 @@
+"""Emendatio — entry point.
+
+Reads the command line, loads the configuration, resolves format and
+language (D-39, D-40), splits the document into chunks and starts the UI.
+
+    python main.py -f thesis.md [--format md|txt|tex] [--lang it|English|...]
+    python main.py --list-languages
+"""
+
 import argparse
+import sys
 from pathlib import Path
-from textual.app import App
-from textual.widgets import Footer, Header, Static, Button
-from textual.containers import Horizontal, VerticalScroll, Container
-from ui.render import render_source
 
-class AppHome(App):
-    
-    """A terminal UI skeleton for comparing original and corrected text."""
+from core.chunking import chunk_document
+from core.document import Document
+from core.options import (OptionError, format_language_table, resolve_format,
+                          resolve_language)
+from llm.config import load_config
+from ui.app import EmendatioApp
 
-    CSS = """
-    #button-container {
-        height: 10%;
-        width: 100%;
-        align: center middle;
-    }
-    
-    #main-body {
-        height: 60%;
-        width: 100%;
-    }
+REPO_DIR = Path(__file__).resolve().parent
+CONFIG_FILE = REPO_DIR / "config" / "default.toml"
+FORMATS_FILE = REPO_DIR / "prompts" / "formats.toml"
+LANGUAGES_FILE = REPO_DIR / "prompts" / "languages.toml"
 
-    .text-box {
-        width: 50%;
-        height: 100%;
-        border: solid $primary; /* Basic standard border */
-        padding: 1;
-    }
+# TODO: remove before the final release, together with the default below
+# (used when no file is given, to try the interface quickly).
+SAMPLE_TEXT = """# The Solar System 🪐
 
-    #bottom-section {
-        height: 30%;
-        width: 100%;
-        border: solid $primary; /* Basic standard border */
-        padding: 1;
-        }
-    """
-    
-    BINDINGS = [("q", "quit", "Exit")]
-    
-    def __init__(self, source_text: str, doc_format: str):
-        super().__init__()
-        self.source_text = source_text
-        self.doc_format = doc_format
-
-    def compose(self):
-        """Create the UI structure."""
-        yield Header()
-        
-        with Container(id="button-container"):
-            yield Button("REPLACE", id="replace-button")
-        
-        # Comparison area
-        with Horizontal(id="main-body"):
-            with VerticalScroll(id="source-text-raw", classes="text-box"):
-                yield Static("SOURCE TEXT (WITH ERRORS)...")
-                yield Static(render_source(self.source_text, self.doc_format))
-            with VerticalScroll(id="source-text-corrected", classes="text-box"):
-                yield Static("SOURCE TEXT (WITH CORRECTIONS)...")
-        
-        # Bottom area for analysis
-        with VerticalScroll(id="bottom-section"):
-            yield Static("ANALYSIS ERROR...")
-         
-        yield Footer() 
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    
-    # Create the argument that accepts the file
-    parser.add_argument(
-        "-f", "--file", 
-        type=Path,       # <-- Tells argparse that this is a file path
-        # TODO: Uncomment 'required=True' to make the file argument mandatory in production.        
-        # required=True,   # <-- True if the file is mandatory to start the app
-        help="Path to the original file to analyze (supports .txt and .md)"
-    )
-    
-    args = parser.parse_args()
-    
-    # TODO: Remove this entire if/else block before final release.
-    # It is currently used to inject a default testing string when no file is provided.    
-    
-    if args.file:
-        # Check if the file actually exists on the computer
-        if not args.file.exists() or not args.file.is_file():
-            print(f"Error: The file '{args.file}' does not exist.")
-            return # Stops execution
-        
-        # Find out what type of file it is using ".suffix"
-        extension = args.file.suffix.lower() # Returns '.txt', '.md', etc.
-        doc_format = extension.removeprefix(".")  # Remove the dot to get 'txt', 'md', etc.
-        
-        if extension == '.md':
-            # Read and prepare your Markdown file here
-            extracted_text = args.file.read_text(encoding='utf-8')
-            # (Any other specific operations for Markdown)
-            
-        elif extension == '.txt':
-            # Read and prepare your Text file here
-            extracted_text = args.file.read_text(encoding='utf-8')
-            
-        else:
-            # If the user passes a .pdf, .docx or other file, we stop them
-            print(f"Error: Format '{extension}' is not supported. Use only .txt or .md")
-            return
-    else:
-        doc_format = "md"  # Default format for testing
-        extracted_text = """# The Solar System 🪐
-        
 The Solar System is the planetary system in which our Earth is located. It consists of the Sun and all the celestial bodies that orbit around it, kept in motion by its immense gravitational pull.
 
 ### The Main Planets
@@ -124,12 +42,64 @@ The planets are divided into two main categories:
 2. A single day on Venus lasts longer than an entire Venusian year.
 3. Saturn is not the only planet to have rings, but its rings are by far the most spectacular and visible.
 """
-    
-    
-    
-    app_home = AppHome(source_text=extracted_text, doc_format=doc_format)
-    app_home.run()
 
 
-if __name__== "__main__":
-    main()
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="LLM-assisted proofreading of .md / .txt files.",
+        epilog="Language codes: python main.py --list-languages")
+    parser.add_argument(
+        "-f", "--file", type=Path,
+        # TODO: make it mandatory (required=True) in the final version.
+        help="file to proofread (without it, a built-in sample text is used)")
+    parser.add_argument("--format", help="document format: md, txt or tex "
+                        "(default: from the file extension)")
+    parser.add_argument("--lang", help="language of the text: a code (e.g. it, en_GB) "
+                        "or a name (default: from config/default.toml)")
+    parser.add_argument("--list-languages", action="store_true",
+                        help="print the accepted language codes and exit")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    config = load_config(CONFIG_FILE)
+    languages = load_config(LANGUAGES_FILE)
+    if args.list_languages:
+        print(format_language_table(languages))
+        return 0
+
+    if args.file is not None:
+        if not args.file.is_file():
+            print(f"Error: the file '{args.file}' does not exist.")
+            return 1
+        source = args.file.read_text(encoding="utf-8")
+        file_label = args.file.name
+    else:
+        source, file_label = SAMPLE_TEXT, "(sample text)"
+
+    try:
+        supported = list(load_config(FORMATS_FILE))
+        doc_format = resolve_format(args.file, args.format, supported, fallback="md")
+    except OptionError as error:
+        print(f"Error: {error}")
+        return 1
+    language, warning = resolve_language(args.lang, config["document"]["language"],
+                                         languages)
+    if warning:
+        print(f"Warning: {warning}")
+
+    # Command-line values change the configuration in memory only (D-39).
+    config["document"]["format"] = doc_format
+    config["document"]["language"] = language
+
+    chunks = chunk_document(source, config["chunking"]["min_words"],
+                            config["chunking"]["max_words"])
+    document = Document(source, chunks)
+    model = config["llm"][config["llm"]["provider"]]["model"]
+    EmendatioApp(document, doc_format, file_label, f"{model} · {language}").run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
