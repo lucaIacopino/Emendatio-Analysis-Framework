@@ -10,6 +10,7 @@ adapter talks to the provider and how:
     model = "..."
     structured = "json_schema"        # "json_schema" | "json_object" | "none"
     send_seed = true                  # false if the provider rejects `seed`
+    send_presence_penalty = true      # false if the provider rejects `presence_penalty`
     send_reasoning_effort = false     # true: `reasoning = false` is sent as reasoning_effort "none"
 
 Providers are data, not code: a provider that speaks the OpenAI Chat

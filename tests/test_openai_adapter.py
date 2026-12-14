@@ -68,16 +68,17 @@ def test_request_body_and_key(server):
     assert body["temperature"] == 0.0 and body["seed"] == 42
     assert body["response_format"]["type"] == "json_schema"
     assert body["response_format"]["json_schema"]["schema"] == SCHEMA
-    assert "presence_penalty" not in body                       # 0 is not sent
+    assert body["presence_penalty"] == 0.0     # sent also when 0: servers' defaults differ
     assert reply.content == GOOD
     assert reply.metrics["prompt_tokens"] == 50 and reply.metrics["output_tokens"] == 7
 
 
 def test_optional_fields_follow_the_profile(server):
-    adapter.chat_openai_compatible(config_for(send_seed=False, structured="json_object"),
-                                   MESSAGES, SCHEMA)
+    adapter.chat_openai_compatible(config_for(send_seed=False, structured="json_object",
+                                              send_presence_penalty=False), MESSAGES, SCHEMA)
     body = sent(server)
     assert "seed" not in body and body["response_format"] == {"type": "json_object"}
+    assert "presence_penalty" not in body
     adapter.chat_openai_compatible(config_for(structured="none"), MESSAGES, SCHEMA)
     assert "response_format" not in sent(server)
 

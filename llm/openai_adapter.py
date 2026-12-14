@@ -97,7 +97,9 @@ def build_body(config: dict, messages: list[dict], schema: dict) -> dict:
             "temperature": llm_cfg["temperature"]}
     if profile.get("send_seed", True):
         body["seed"] = llm_cfg["seed"]
-    if llm_cfg.get("presence_penalty"):              # 0 is everyone's default: not sent
+    if profile.get("send_presence_penalty", True):
+        # Always sent, also when 0: a server may use the *model's* default instead of
+        # 0 (qwen3.5 on Ollama: 1.5), which changes the answers (found in the live test).
         body["presence_penalty"] = llm_cfg["presence_penalty"]
     if profile.get("send_reasoning_effort", False) and not llm_cfg.get("reasoning", False):
         # Our generic `reasoning = false` (D-27) in the protocol's words. Without it a
