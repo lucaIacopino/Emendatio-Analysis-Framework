@@ -36,6 +36,19 @@ CASES = {
 }
 
 
+def format_metrics(m: dict) -> str:
+    """Tokens and total time for every provider; the phase times only where the
+    provider reports them (Ollama's native API does, OpenAI-compatible ones don't)."""
+    def seconds(key):
+        return f" in {m[key]:.2f}s" if m.get(key) is not None else ""
+    parts = [f"prompt {m.get('prompt_tokens')} tok{seconds('prompt_s')}",
+             f"output {m.get('output_tokens')} tok{seconds('output_s')}",
+             f"total {m.get('total_s', 0):.2f}s"]
+    if m.get("load_s") is not None:
+        parts.insert(0, f"load {m['load_s']:.2f}s")
+    return " | ".join(parts)
+
+
 def main() -> None:
     config = load_config(CONFIG_FILE)
     provider = sys.argv[1] if len(sys.argv) > 1 else None
@@ -71,10 +84,7 @@ def main() -> None:
         print(f"attempts: {analysis.attempts}   problems: {analysis.problems or 'none'}")
         last = analysis.replies[-1]
         print(f"thinking: {last.thinking!r}  (must be None or '')")
-        m = last.metrics
-        print(f"load {m['load_s']:.2f}s | prompt {m['prompt_tokens']} tok in {m['prompt_s']:.2f}s"
-              f" | output {m['output_tokens']} tok in {m['output_s']:.2f}s"
-              f" | total {m['total_s']:.2f}s\n")
+        print(format_metrics(last.metrics) + "\n")
 
     print(f"run log: {logger.path}")
 
