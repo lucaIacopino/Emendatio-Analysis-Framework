@@ -82,6 +82,18 @@ def test_optional_fields_follow_the_profile(server):
     assert "response_format" not in sent(server)
 
 
+def test_reasoning_off_is_translated_only_where_the_profile_says_so(server):
+    """D-27 for the generic adapter: without it qwen3.5 on Ollama /v1 thinks for minutes."""
+    adapter.chat_openai_compatible(config_for("ollama-openai", "qwen3.5:9b"), MESSAGES, SCHEMA)
+    assert sent(server)["reasoning_effort"] == "none"
+    adapter.chat_openai_compatible(config_for(), MESSAGES, SCHEMA)          # gemini profile
+    assert "reasoning_effort" not in sent(server)
+    config = config_for("ollama-openai", "qwen3.5:9b")
+    config["llm"]["reasoning"] = True                                       # thinking wanted
+    adapter.chat_openai_compatible(config, MESSAGES, SCHEMA)
+    assert "reasoning_effort" not in sent(server)
+
+
 def test_local_server_needs_no_key(server):
     adapter.chat_openai_compatible(config_for("ollama-openai", "qwen3.5:9b"), MESSAGES, SCHEMA)
     request = server.requests[-1]

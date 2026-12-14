@@ -52,6 +52,8 @@ def main() -> None:
 
     for name, (context, target) in CASES.items():
         print(f"########## {name} ##########")
+        print(f"(waiting for the model, at most {config['llm']['timeout_s']} s per attempt...)",
+              flush=True)
         try:
             analysis = analyze(config, context, target)
         except AnalysisError as error:

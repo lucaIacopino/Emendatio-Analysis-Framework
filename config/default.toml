@@ -33,6 +33,7 @@ model = "qwen3.5:9b"         # num_ctx cannot be set here: the server default is
 api_key_env = ""             # local server: no key
 structured = "json_schema"   # "json_schema" | "json_object" | "none"
 send_seed = true
+send_reasoning_effort = true # thinking off (reasoning = false) via reasoning_effort "none"
 
 [llm.gemini]                 # Google Gemini API (key from Google AI Studio)
 adapter = "openai_compatible"
@@ -41,6 +42,7 @@ api_key_env = "GEMINI_API_KEY"
 model = ""                   # choose one: --list-models --provider gemini
 structured = "json_schema"
 send_seed = true
+send_reasoning_effort = false  # to check with a real key (Q-15)
 
 [llm.openai]                 # OpenAI API (paid, prepaid credits)
 adapter = "openai_compatible"
@@ -49,6 +51,7 @@ api_key_env = "OPENAI_API_KEY"
 model = ""                   # choose one: --list-models --provider openai
 structured = "json_schema"
 send_seed = true
+send_reasoning_effort = false  # only reasoning models accept it: set per model
 
 [document]
 language = "English"         # language of the text to proofread (--lang)

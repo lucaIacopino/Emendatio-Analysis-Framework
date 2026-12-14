@@ -99,6 +99,10 @@ def build_body(config: dict, messages: list[dict], schema: dict) -> dict:
         body["seed"] = llm_cfg["seed"]
     if llm_cfg.get("presence_penalty"):              # 0 is everyone's default: not sent
         body["presence_penalty"] = llm_cfg["presence_penalty"]
+    if profile.get("send_reasoning_effort", False) and not llm_cfg.get("reasoning", False):
+        # Our generic `reasoning = false` (D-27) in the protocol's words. Without it a
+        # thinking model (e.g. qwen3.5 on Ollama /v1) reasons for minutes first.
+        body["reasoning_effort"] = "none"
     structured = profile.get("structured", "json_schema")
     if structured == "json_schema":
         body["response_format"] = {"type": "json_schema", "json_schema": {
