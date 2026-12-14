@@ -142,3 +142,15 @@ def test_run_log_records_provider_and_model_but_no_key(home, tmp_path, monkeypat
     [record] = read_records(logger.path)
     assert record["provider"] == "gemini" and record["model"] == "g-1"
     assert "secret-value-xyz" not in logger.path.read_text(encoding="utf-8")
+
+
+def test_a_failed_choice_changes_nothing():
+    """All or nothing: a choice that fails must leave the running provider as it was."""
+    c = config()
+    select_provider(c)
+    with pytest.raises(ProviderConfigError):
+        select_provider(c, "gemini")                     # no model
+    with pytest.raises(ProviderConfigError):
+        select_provider(c, "gemini", "")                 # empty model
+    assert current_profile(c)[0] == "ollama"
+    assert c["llm"]["gemini"]["model"] == ""

@@ -76,30 +76,34 @@ def select_provider(config: dict, provider: str | None = None,
     require_model=False for --list-providers / --list-models, which are used
     precisely to find a model before one is chosen.
 
-    Raises ProviderConfigError with a message that says what to do.
+    All or nothing: every check is done first and the configuration is changed
+    only if they all pass (a failed choice in Settings must leave the running
+    provider untouched). Raises ProviderConfigError with a message that says
+    what to do.
     """
     names = profile_names(config)
-    if provider is not None:
-        key = provider.strip().lower()
-        if key not in names:
+    name = provider.strip().lower() if provider is not None else config["llm"]["provider"]
+    if name not in names:
+        if provider is not None:
             raise ProviderConfigError(f"unknown provider '{provider}'. "
                                       f"Available: {', '.join(names)} (--list-providers).")
-        config["llm"]["provider"] = key
-    name, profile = current_profile(config)
-    if name not in names:
         raise ProviderConfigError(f"[llm] provider = '{name}' has no [llm.{name}] section.")
+    profile = config["llm"][name]
     adapter = profile.get("adapter", "ollama" if name == "ollama" else "openai_compatible")
     if adapter not in ADAPTER_NAMES:
         raise ProviderConfigError(f"[llm.{name}] adapter = '{adapter}': "
                                   f"use one of {', '.join(ADAPTER_NAMES)}.")
-    profile["adapter"] = adapter
     if adapter == "openai_compatible" and not profile.get("base_url"):
         raise ProviderConfigError(f"[llm.{name}] needs base_url (the provider's API address).")
     if profile.get("structured", "json_schema") not in STRUCTURED:
         raise ProviderConfigError(f"[llm.{name}] structured must be one of "
                                   f"{', '.join(STRUCTURED)}.")
-    if model is not None:
-        profile["model"] = model.strip()
-    if require_model and not profile.get("model"):
+    chosen_model = model.strip() if model is not None else profile.get("model", "")
+    if require_model and not chosen_model:
         raise ProviderConfigError(f"no model chosen for '{name}': use --model NAME "
                                   f"(see --list-models --provider {name}).")
+    # every check passed: now change the configuration
+    config["llm"]["provider"] = name
+    profile["adapter"] = adapter
+    if model is not None:
+        profile["model"] = chosen_model
