@@ -1,0 +1,169 @@
+# Gold standard of samples/long_sample.md: the 17 inserted errors (D-57).
+# Read by evaluation/gold.py; the human-readable table is in samples/README.md.
+#
+# start / end: characters from the start of the file (0-based, end excluded),
+# narrowed to the words that really change (effective edit, D-37).
+# original:  source[start:end] -- checked when the file is loaded.
+# expected:  accepted texts for that span ("" = delete it); more than one is allowed.
+# fragment:  the error as listed in samples/README.md, for humans.
+
+source = "long_sample.md"
+source_sha256 = "720b649f52f1a6cf6a551c37d88f8336871b1331c69e66d8871297be1b39e043"   # the text must not change, or positions are wrong
+
+[[error]]
+id = 1
+start = 99
+end = 105
+original = "became"
+expected = ["become"]
+fragment = "has became"
+category = "grammar"
+
+[[error]]
+id = 2
+start = 305
+end = 306
+original = "a"
+expected = ["an"]
+fragment = "a important"
+category = "grammar"
+
+[[error]]
+id = 3
+start = 891
+end = 896
+original = "Their"
+expected = ["There"]
+fragment = "Their are"
+category = "spelling / word choice"
+
+[[error]]
+id = 4
+start = 1302
+end = 1305
+original = "be "
+expected = [""]
+fragment = "which are be provided"
+category = "grammar"
+note = "deletion of 'be'"
+
+[[error]]
+id = 5
+start = 1800
+end = 1805
+original = "datas"
+expected = ["data"]
+fragment = "The datas"
+category = "grammar"
+
+[[error]]
+id = 6
+start = 1844
+end = 1852
+original = "seperate"
+expected = ["separate"]
+fragment = "seperate"
+category = "spelling"
+
+[[error]]
+id = 7
+start = 2813
+end = 2817
+original = "the "
+expected = [""]
+fragment = "removes the the weights"
+category = "repetition"
+note = "deleting either 'the' is correct (same resulting text)"
+
+[[error]]
+id = 8
+start = 3261
+end = 3265
+original = "less"
+expected = ["fewer"]
+fragment = "less parameters"
+category = "word choice"
+
+[[error]]
+id = 9
+start = 3367
+end = 3373
+original = "effect"
+expected = ["affect"]
+fragment = "can effect"
+category = "word choice"
+
+[[error]]
+id = 10
+start = 3868
+end = 3871
+original = "of "
+expected = [""]
+fragment = "Despite of this"
+category = "grammar"
+note = "deletion of 'of'"
+
+[[error]]
+id = 11
+start = 4010
+end = 4021
+original = "comparision"
+expected = ["comparison"]
+fragment = "comparision"
+category = "spelling"
+
+[[error]]
+id = 12
+start = 4132
+end = 4137
+original = "more "
+expected = [""]
+fragment = "much more simpler"
+category = "grammar"
+note = "deletion of 'more'"
+
+[[error]]
+id = 13
+start = 4237
+end = 4240
+original = "was"
+expected = ["were"]
+fragment = "the results was"
+category = "grammar"
+
+[[error]]
+id = 14
+start = 4303
+end = 4312
+original = "increases"
+expected = ["reduces", "decreases", "lowers"]
+fragment = "Lower energy consumption therefore increases the carbon footprint"
+category = "semantic"
+note = "meaning error: any verb meaning 'reduces' is correct"
+
+[[error]]
+id = 15
+start = 4683
+end = 4690
+original = "recieve"
+expected = ["receive"]
+fragment = "recieve"
+category = "spelling"
+
+[[error]]
+id = 16
+start = 5044
+end = 5049
+original = "loose"
+expected = ["lose"]
+fragment = "loose track"
+category = "word choice"
+
+[[error]]
+id = 17
+start = 5511
+end = 5515
+original = "it's"
+expected = ["its"]
+fragment = "it's own summary"
+category = "grammar"
