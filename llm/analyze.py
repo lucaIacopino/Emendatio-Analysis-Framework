@@ -6,22 +6,41 @@ the model, validates and checks the answer, and retries when it is not
 usable. It returns a validated AnalysisResult, never raw text.
 """
 
+import time
 from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
 from llm.errors import AnalysisError, ProviderError
-from llm.ollama_adapter import chat_ollama
+from llm.ollama_adapter import chat_ollama, list_models_ollama
+from llm.openai_adapter import chat_openai_compatible, list_models_openai_compatible
 from llm.prompt import build_messages
 from llm.schema import AnalysisResult, LLMReply
 
 __all__ = ["ADAPTERS", "Analysis", "AnalysisError", "ProviderError", "analyze",
-           "check_coherence"]
+           "check_coherence", "list_models"]
 
-# provider name (config["llm"]["provider"]) -> adapter function
+# adapter name (the profile's "adapter" key, D-53) -> function that sends the chat
 ADAPTERS = {
     "ollama": chat_ollama,
+    "openai_compatible": chat_openai_compatible,
 }
+MODEL_LISTS = {
+    "ollama": list_models_ollama,
+    "openai_compatible": list_models_openai_compatible,
+}
+SLEEP = time.sleep                     # tests replace it, to not really wait
+
+
+def _adapter_name(config: dict) -> str:
+    name = config["llm"]["provider"]
+    profile = config["llm"].get(name, {})
+    return profile.get("adapter", "ollama" if name == "ollama" else "openai_compatible")
+
+
+def list_models(config: dict) -> list[str]:
+    """Models offered by the current provider (--list-models)."""
+    return MODEL_LISTS[_adapter_name(config)](config)
 
 
 @dataclass
@@ -63,6 +82,26 @@ def _config_for_attempt(config: dict, attempt: int) -> dict:
     return {**config, "llm": llm_cfg}
 
 
+def _call_with_rate_limit(adapter, config: dict, messages: list[dict], schema: dict):
+    """Call the adapter; on "too many requests" wait and try again (D-56).
+
+    Free tiers allow a few requests per minute: waiting is the right answer,
+    not a failure. The wait is the provider's Retry-After if given, otherwise
+    5, 10, 20... seconds, capped by rate_limit_max_wait_s. After
+    rate_limit_retries waits the error is raised (and the queue stops).
+    """
+    llm_cfg = config["llm"]
+    retries = llm_cfg.get("rate_limit_retries", 3)
+    max_wait = llm_cfg.get("rate_limit_max_wait_s", 60)
+    for wait_number in range(retries + 1):
+        try:
+            return adapter(config, messages, schema)
+        except ProviderError as error:
+            if error.kind != "rate_limited" or wait_number == retries:
+                raise
+            SLEEP(min(error.retry_after or 5 * 2 ** wait_number, max_wait))
+
+
 def analyze(config: dict, context: str, target: str) -> Analysis:
     """Analyze one chunk and return a validated, coherent result.
 
@@ -71,9 +110,11 @@ def analyze(config: dict, context: str, target: str) -> Analysis:
     if the provider cannot answer at all: those are not retried (D-25, D-50).
     """
     provider = config["llm"]["provider"]
-    adapter = ADAPTERS.get(provider)
-    if adapter is None:
+    if provider not in config["llm"]:
         raise AnalysisError(f"unknown provider: {provider!r}")
+    adapter = ADAPTERS.get(_adapter_name(config))
+    if adapter is None:
+        raise AnalysisError(f"unknown adapter for provider {provider!r}")
 
     messages = build_messages(config, context, target)
     schema = AnalysisResult.model_json_schema()
@@ -83,8 +124,9 @@ def analyze(config: dict, context: str, target: str) -> Analysis:
     replies, problems = [], []
     for attempt in range(1, max_attempts + 1):
         try:
-            reply = adapter(_config_for_attempt(config, attempt), messages, schema)
-        except ProviderError as error:            # server down, model missing, timeout
+            reply = _call_with_rate_limit(adapter, _config_for_attempt(config, attempt),
+                                          messages, schema)
+        except ProviderError as error:            # server down, model missing, timeout, key
             error.replies, error.problems = replies, problems   # earlier attempts, for the log
             raise
         replies.append(reply)

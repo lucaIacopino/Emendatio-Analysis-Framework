@@ -4,11 +4,14 @@ Reads the command line, loads the configuration, resolves format and
 language (D-39, D-40), splits the document into chunks and starts the UI.
 
     python main.py -f thesis.md [--format md|txt|tex] [--lang it|English|...]
+    python main.py -f thesis.md --provider gemini --model NAME
     python main.py -f thesis.md --no-analyze      (interface only, no model)
-    python main.py --list-languages
+    python main.py --list-languages | --list-providers | --list-models [--provider NAME]
 """
 
 import argparse
+import getpass
+import os
 import sys
 from pathlib import Path
 
@@ -18,8 +21,11 @@ from core.document import Document
 from core.options import (OptionError, format_language_table, resolve_format,
                           resolve_language)
 from evaluation.runlog import RunLogger
-from llm.analyze import AnalysisError, analyze
+from llm.analyze import AnalysisError, ProviderError, analyze, list_models
 from llm.config import load_config
+from llm.keys import find_api_key, keys_path, needs_key, save_api_key
+from llm.providers import (ProviderConfigError, current_profile, load_user_profiles,
+                           profile_names, select_provider)
 from ui.app import Analyzer, EmendatioApp
 from ui.looks import LookError, resolve_look
 from ui.settings import load_user_settings, ui_preferences, user_settings_path
@@ -66,7 +72,70 @@ def parse_args() -> argparse.Namespace:
                         help="print the accepted language codes and exit")
     parser.add_argument("--no-analyze", action="store_true",
                         help="open the interface without calling the model")
+    parser.add_argument("--provider", help="provider profile, e.g. ollama, gemini, openai "
+                        "(default: Settings, then config/default.toml)")
+    parser.add_argument("--model", help="model name for the provider (see --list-models)")
+    parser.add_argument("--list-providers", action="store_true",
+                        help="print the provider profiles and whether their key is found")
+    parser.add_argument("--list-models", action="store_true",
+                        help="print the models offered by the provider and exit")
     return parser.parse_args()
+
+
+def choose_provider(config: dict, args: argparse.Namespace, require_model: bool = True) -> None:
+    """Profile and model: config/default.toml < user profiles and Settings < command line.
+
+    Unlike the look (D-52), provider and model are experiment parameters: they
+    go into the configuration, and so into every run log (D-55).
+    """
+    warning = load_user_profiles(config)
+    if warning:
+        print(f"Warning: {warning}")
+    settings, _ = load_user_settings()
+    saved = settings.get("llm", {})
+    provider = args.provider or saved.get("provider")
+    model = args.model
+    if model is None and not args.provider and saved.get("model"):
+        model = saved["model"]                   # the model saved with that provider
+    select_provider(config, provider, model, require_model)
+
+
+def ensure_api_key(config: dict) -> bool:
+    """Before starting: the key of the chosen provider must be found (D-54).
+
+    If it is missing and we are in a terminal, ask for it without echo (like
+    sudo) and offer to save it in the per-user keys file. Never as an argument.
+    """
+    name, profile = current_profile(config)
+    key, where = find_api_key(name, profile)
+    if key is not None:
+        return True
+    print(f"No API key found for '{name}' (variable {profile['api_key_env']}, "
+          f"file {keys_path()}).")
+    if not sys.stdin.isatty():
+        print(f"Set {profile['api_key_env']} or add the key in Settings (o).")
+        return False
+    key = getpass.getpass(f"Paste the API key for '{name}' (hidden, empty to cancel): ").strip()
+    if not key:
+        return False
+    os.environ[profile["api_key_env"]] = key       # for this run only
+    if input(f"Save it in {keys_path()} (readable only by you)? [y/N] ").strip().lower() == "y":
+        print(f"Saved in {save_api_key(name, key)}.")
+    return True
+
+
+def format_provider_table(config: dict) -> str:
+    """--list-providers: one line per profile, with model and where the key is."""
+    current = config["llm"]["provider"]
+    lines = [f"{'':2}{'provider':<15}{'adapter':<19}{'model':<24}key"]
+    for name in profile_names(config):
+        profile = config["llm"][name]
+        _, where = find_api_key(name, profile)
+        mark = "* " if name == current else "  "
+        lines.append(f"{mark}{name:<15}{profile.get('adapter', '?'):<19}"
+                     f"{profile.get('model') or '(none)':<24}{where}")
+    lines.append("* = in use.  Your own providers: ~/.config/emendatio/providers.toml")
+    return "\n".join(lines)
 
 
 def make_analyzer(config: dict, logger: RunLogger) -> Analyzer:
@@ -114,6 +183,24 @@ def main() -> int:
         print(format_language_table(languages))
         return 0
 
+    try:
+        choose_provider(config, args, require_model=not (args.list_providers or args.list_models))
+    except ProviderConfigError as error:
+        print(f"Error: {error}")
+        return 1
+    if args.list_providers:
+        print(format_provider_table(config))
+        return 0
+    if args.list_models:
+        if needs_key(current_profile(config)[1]) and not ensure_api_key(config):
+            return 1
+        try:
+            print("\n".join(list_models(config)))
+        except ProviderError as error:
+            print(f"Error: {error}")
+            return 1
+        return 0
+
     if args.file is not None:
         if not args.file.is_file():
             print(f"Error: the file '{args.file}' does not exist.")
@@ -147,12 +234,15 @@ def main() -> int:
     chunks = chunk_document(source, config["chunking"]["min_words"],
                             config["chunking"]["max_words"])
     document = Document(source, chunks)
-    model = config["llm"][config["llm"]["provider"]]["model"]
+    provider, profile = current_profile(config)
+    model = profile["model"]
     analyzer = None
     if not args.no_analyze:
+        if not ensure_api_key(config):
+            return 1
         label = args.file.stem if args.file is not None else "sample"
         analyzer = make_analyzer(config, RunLogger(config, label=label))
-    EmendatioApp(document, doc_format, file_label, f"{model} · {language}",
+    EmendatioApp(document, doc_format, file_label, f"{provider}: {model} · {language}",
                  analyzer=analyzer, look=look.name, mode=mode,
                  source_path=args.file).run()   # None for the sample: nothing to save
     return 0

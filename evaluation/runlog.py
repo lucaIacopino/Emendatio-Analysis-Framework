@@ -72,6 +72,9 @@ class RunLogger:
         record = {
             **self.header,
             "timestamp": datetime.now().isoformat(timespec="seconds"),
+            # which model answered: explicit, because it can change during a run (D-55)
+            "provider": self.header["config"]["llm"]["provider"],
+            "model": self.header["config"]["llm"][self.header["config"]["llm"]["provider"]].get("model"),
             "case": case,
             "input": {"context": context, "target": target},
             "attempts": [dataclasses.asdict(r) for r in (source.replies if source else [])],

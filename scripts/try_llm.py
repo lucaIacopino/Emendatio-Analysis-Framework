@@ -6,15 +6,19 @@ the number of attempts and the token/timing figures. Every call is also
 written to runs/ (D-22).
 
 Run from the repository root:
-    python -m scripts.try_llm
+    python -m scripts.try_llm                       (provider of config/default.toml)
+    python -m scripts.try_llm ollama-openai         (another provider profile, D-55)
+    python -m scripts.try_llm gemini MODEL_NAME     (provider and model)
 """
 
+import sys
 from pathlib import Path
 
 from core.anchor import anchor_suggestions
 from evaluation.runlog import RunLogger
 from llm.analyze import AnalysisError, analyze
 from llm.config import load_config
+from llm.providers import ProviderConfigError, current_profile, select_provider
 
 CONFIG_FILE = Path(__file__).resolve().parent.parent / "config" / "default.toml"
 
@@ -34,8 +38,15 @@ CASES = {
 
 def main() -> None:
     config = load_config(CONFIG_FILE)
-    logger = RunLogger(config, label="smoke")
-    print(f"model: {config['llm']['ollama']['model']}"
+    provider = sys.argv[1] if len(sys.argv) > 1 else None
+    model = sys.argv[2] if len(sys.argv) > 2 else None
+    try:
+        select_provider(config, provider, model)
+    except ProviderConfigError as error:
+        sys.exit(f"Error: {error}")
+    name, profile = current_profile(config)
+    logger = RunLogger(config, label=f"smoke_{name}")
+    print(f"provider: {name} ({profile['adapter']}) | model: {profile['model']}"
           f" | prompt {config['prompt']['version']}"
           f" | format {config['document']['format']}\n")
 

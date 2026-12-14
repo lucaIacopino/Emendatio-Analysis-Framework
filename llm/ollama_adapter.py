@@ -22,11 +22,12 @@ def chat_ollama(config: dict, messages: list[dict], schema: dict) -> LLMReply:
     """Send `messages` to the Ollama model set in the config.
 
     `schema` is the JSON schema the answer must follow. Generic settings
-    come from config["llm"], Ollama-specific ones from config["llm"]["ollama"].
+    come from config["llm"], Ollama-specific ones from the current profile
+    config["llm"][<provider>] (usually [llm.ollama], D-55).
     """
     # --- A. Read the settings ----------------------------------------------
     llm_cfg = config["llm"]
-    ollama_cfg = llm_cfg["ollama"]
+    ollama_cfg = llm_cfg[llm_cfg["provider"]]
 
     # --- B. Create the client (where and how long to wait) -----------------
     client = Client(
@@ -78,3 +79,15 @@ def chat_ollama(config: dict, messages: list[dict], schema: dict) -> LLMReply:
             "total_s": _seconds(response.total_duration),
         },
     )
+
+
+def list_models_ollama(config: dict) -> list[str]:
+    """Models installed in the Ollama server of the current profile (--list-models)."""
+    llm_cfg = config["llm"]
+    profile = llm_cfg[llm_cfg["provider"]]
+    client = Client(host=profile["host"], timeout=llm_cfg["timeout_s"])
+    try:
+        return sorted(m.model for m in client.list().models)
+    except ConnectionError:
+        raise ProviderError(f"cannot reach Ollama at {profile['host']}: is it running? "
+                            "(sudo systemctl start ollama)", "unreachable") from None

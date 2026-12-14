@@ -29,14 +29,19 @@ class ProviderError(AnalysisError):
     - "unreachable":   server not running / wrong host     -> every chunk would fail
     - "model_missing": the configured model is not installed -> every chunk would fail
     - "timeout":       no answer within timeout_s            -> only this chunk failed
+    - "auth":          API key missing or rejected (401/403) -> every chunk would fail
+    - "rate_limited":  too many requests (429); analyze() waits and retries first (D-56)
     - "other":         any other error reported by the provider
+
+    `retry_after`: seconds suggested by the provider before retrying (429 only).
     """
 
-    STOPS_QUEUE = {"unreachable", "model_missing"}
+    STOPS_QUEUE = {"unreachable", "model_missing", "auth", "rate_limited"}
 
-    def __init__(self, message: str, kind: str = "other"):
+    def __init__(self, message: str, kind: str = "other", retry_after: float | None = None):
         super().__init__(message)
         self.kind = kind
+        self.retry_after = retry_after
 
     @property
     def stops_queue(self) -> bool:
