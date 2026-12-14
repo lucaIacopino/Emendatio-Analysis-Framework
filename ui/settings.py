@@ -8,7 +8,6 @@ in every run log (D-22): the look never affects reproducibility.
 """
 
 import json
-import os
 import tomllib
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Label, RadioButton, RadioSet
 
+from core.userdir import user_config_dir
 from ui.looks import LOOKS, MODES
 
 USER_KEYS = ("look", "mode")          # the only keys a user may override
@@ -24,8 +24,7 @@ USER_KEYS = ("look", "mode")          # the only keys a user may override
 
 def user_settings_path() -> Path:
     """Per-user settings file (XDG Base Directory convention)."""
-    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(base) / "emendatio" / "settings.toml"
+    return user_config_dir() / "settings.toml"
 
 
 def load_user_settings(path: Path | None = None) -> tuple[dict, str | None]:
