@@ -6,7 +6,7 @@ Every flag has a run that must raise it, and the clean run must raise none
 import json
 import shutil
 
-from evaluation.compare import format_table, summarize
+from evaluation.compare import dirty_kind, format_table, summarize
 from tests.test_metrics import CHUNKS, chunk_of, sug, write_run
 
 
@@ -20,6 +20,7 @@ def clean_records(tmp_path, **kwargs):
     records = write_run(tmp_path / "logs", **kwargs)
     for r in records:
         r["git_commit"] = "abc1234"                 # a committed state, not "-dirty"
+        r["git_changes"] = []                       # nothing changed (D-60)
     return records
 
 
@@ -60,15 +61,50 @@ def test_records_of_another_text(tmp_path):
     assert "text-differs" in row["flags"] and "partial" in row["flags"]
 
 
-def test_dirty_repository(tmp_path):
+def test_dirty_repository_code_or_other(tmp_path):
     records = clean_records(tmp_path)
     records[0]["git_commit"] = "abc1234-dirty"
-    assert "dirty" in summarize(save(tmp_path, records))["flags"]
+    records[0]["git_changes"] = [" M llm/analyze.py", "?? docs_thesis_log.md"]
+    assert "dirty (code)" in summarize(save(tmp_path, records))["flags"]
+    records[0]["git_changes"] = ["?? docs_thesis_log.md", "?? ui_app.py", " M tests/test_ui.py"]
+    assert "dirty (other)" in summarize(save(tmp_path, records))["flags"]
+
+
+def test_dirty_kinds():
+    """Files that can change the results -> code; anything else -> other (D-60)."""
+    def kind(*lines):
+        return dirty_kind([{"git_commit": "a-dirty", "git_changes": list(lines)}])
+    assert kind() == ""
+    assert kind("?? prompts/system.txt") == "code"
+    assert kind(" M config/default.toml") == "code"
+    assert kind("R  llm/old.py -> llm/new.py") == "code"
+    assert kind(" M main.py") == "code"
+    assert kind("?? samples/new_text.md") == "code"
+    assert kind("?? docs_thesis_log.md", " M docs/thesis_log.md", "?? runs/x.jsonl") == "other"
+    assert kind("unknown") == "code"                     # git failed: assume the worst
+    assert dirty_kind([{"git_commit": "a-dirty"}]) == "unknown"     # older run log
+    assert dirty_kind([{"git_commit": "a"}]) == ""
+
+
+def test_answers_fingerprint(tmp_path):
+    """Same answers -> same fingerprint; one word changed in one explanation -> different."""
+    first = summarize(save(tmp_path, clean_records(tmp_path, per_chunk={
+        chunk_of(1).id: [sug("has became", "has become")]})))
+    again = summarize(save(tmp_path, clean_records(tmp_path, per_chunk={
+        chunk_of(1).id: [sug("has became", "has become")]}),
+        "2026-12-14_120009_long_sample.jsonl"))
+    assert first["answers"] == again["answers"] and len(first["answers"]) == 8
+    records = clean_records(tmp_path, per_chunk={chunk_of(1).id: [sug("has became", "has become")]})
+    changed = next(r for r in records if r["result"]["suggestions"])
+    changed["result"]["suggestions"][0]["explanation"] = "TEST"     # same length as "test"
+    other = summarize(save(tmp_path, records, "2026-12-14_120010_long_sample.jsonl"))
+    assert other["answers"] != first["answers"]
+    assert other["f05"] == first["f05"]                 # same metrics, different answers
 
 
 def test_no_gold_and_unreadable(tmp_path):
     row = summarize(save(tmp_path, clean_records(tmp_path), "2026-12-14_120000_smoke.jsonl"))
-    assert row["flags"].startswith("no-gold")
+    assert row["flags"].startswith("no-gold")          # clean records: no other flag
     broken = tmp_path / "2026-12-14_120002_long_sample.jsonl"
     broken.write_text("{not json\n", encoding="utf-8")
     assert summarize(broken)["flags"].startswith("unreadable")

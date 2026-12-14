@@ -13,8 +13,11 @@ that say when a row must not be compared with the others as it is:
   mixed-model   provider or model changed during the run (Settings)
   text-differs  records whose chunk is not in the current sample text (the text
                 or the chunk sizes were different): those records are ignored
-  dirty         the run was made with uncommitted changes in the repository
-                (also untracked files: code may or may not have differed)
+  dirty (code)  the run was made with uncommitted changes to files that affect the
+                results (code, prompts, configuration, samples) -- D-60
+  dirty (other) uncommitted changes only to other files (tests, docs, files waiting
+                to be moved): the results are those of the commit
+  dirty (unknown) an older run log, without the list of changed files
   no-gold       no gold file for this run's sample: no metrics
   unreadable    the run log could not be read
 
@@ -23,6 +26,8 @@ A row without flags is a clean, complete run of one model on the original text.
 
 import argparse
 import csv
+import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -31,7 +36,11 @@ from core.document import Document
 from evaluation.gold import GoldError, load_gold
 from evaluation.metrics import evaluate, gold_for_run, read_run
 
-COLUMNS = ["run", "model", "lang", "chunks_cfg", "prompt", "analyzed", "corrected",
+# Paths whose changes can change the results of a run (D-60).
+RESULT_PATHS = ("core/", "llm/", "ui/", "evaluation/", "prompts/", "config/", "scripts/",
+                "samples/", "main.py", "requirements.txt")
+
+COLUMNS = ["run", "model", "lang", "chunks_cfg", "prompt", "answers", "analyzed", "corrected",
            "detected", "precision", "recall", "f05", "over", "leakage", "unanchored",
            "time_s", "tokens_in", "tokens_out", "attempts", "flags"]
 
@@ -41,6 +50,45 @@ def _model(record: dict) -> str:
     provider = record.get("provider") or config["provider"]
     model = record.get("model") or config.get(provider, {}).get("model", "")
     return f"{provider}:{model}"
+
+
+def changed_path(line: str) -> str:
+    """Path of a `git status --porcelain` line (for renames, the new path)."""
+    path = line[3:]
+    return path.split(" -> ")[-1].strip('"')
+
+
+def dirty_kind(records: list[dict]) -> str:
+    """'' (clean), 'code', 'other' or 'unknown' (D-60)."""
+    changes = None
+    for record in records:
+        if "git_changes" in record:
+            changes = (changes or []) + record["git_changes"]
+    if changes is None:                              # older run log
+        dirty = any(str(r.get("git_commit", "")).endswith("-dirty") for r in records)
+        return "unknown" if dirty else ""
+    if not changes:
+        return ""
+    if any(line == "unknown" or changed_path(line).startswith(RESULT_PATHS)
+           for line in changes):
+        return "code"
+    return "other"
+
+
+def answers_fingerprint(records: list[dict], chunk_ids: dict[str, int]) -> str:
+    """Short hash of the final answer of every chunk (last record per chunk):
+    two runs with the same fingerprint gave exactly the same answers."""
+    last = {}
+    for record in records:
+        chunk_id = chunk_ids.get(record["input"]["target"])
+        if chunk_id is not None:
+            last[chunk_id] = record.get("result") if record.get("result") is not None \
+                else {"error": record.get("error_kind") or "error"}
+    digest = hashlib.sha256()
+    for chunk_id in sorted(last):
+        digest.update(f"{chunk_id}:".encode())
+        digest.update(json.dumps(last[chunk_id], sort_keys=True, ensure_ascii=False).encode())
+    return digest.hexdigest()[:8]
 
 
 def summarize(path: Path) -> dict:
@@ -64,8 +112,9 @@ def summarize(path: Path) -> dict:
     row["model"] = models[0] if len(models) == 1 else " + ".join(models)
     if len(models) > 1:
         flags.append("mixed-model")
-    if any(str(r.get("git_commit", "")).endswith("-dirty") for r in records):
-        flags.append("dirty")
+    kind = dirty_kind(records)
+    if kind:
+        flags.append(f"dirty ({kind})")
 
     try:
         gold = load_gold(gold_for_run(path))
@@ -90,6 +139,7 @@ def summarize(path: Path) -> dict:
                                  config["chunking"]["max_words"])
     original = Document(gold.text, text_chunks)
     by_text = {c.text: c.id for c in text_chunks}
+    row["answers"] = answers_fingerprint(records, by_text)
     edited = sum(1 for r in records if r["input"]["target"] in by_text
                  and r["input"]["context"] != original.context_for(by_text[r["input"]["target"]]))
     if edited:
