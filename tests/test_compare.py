@@ -1,0 +1,85 @@
+"""D-59: comparison table of runs, and the flags that make a row not comparable.
+
+Every flag has a run that must raise it, and the clean run must raise none
+(a flag shown by mistake would be as misleading as a missing one)."""
+
+import json
+import shutil
+
+from evaluation.compare import format_table, summarize
+from tests.test_metrics import CHUNKS, chunk_of, sug, write_run
+
+
+def save(tmp_path, records, name="2026-12-14_120000_long_sample.jsonl"):
+    path = tmp_path / name
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    return path
+
+
+def clean_records(tmp_path, **kwargs):
+    records = write_run(tmp_path / "logs", **kwargs)
+    for r in records:
+        r["git_commit"] = "abc1234"                 # a committed state, not "-dirty"
+    return records
+
+
+def test_a_clean_run_has_no_flags(tmp_path):
+    row = summarize(save(tmp_path, clean_records(
+        tmp_path, per_chunk={chunk_of(1).id: [sug("has became", "has become")]})))
+    assert row["flags"] == ""
+    assert row["analyzed"] == "12/12" and row["corrected"] == "1/17"
+    assert row["model"] == "ollama:qwen3.5:9b" and row["chunks_cfg"] == "40-200"
+    assert row["precision"] == "1.000" and row["time_s"] == 24.0
+
+
+def test_partial_run(tmp_path):
+    records = clean_records(tmp_path)[:5]           # app closed after 5 chunks
+    assert "partial" in summarize(save(tmp_path, records))["flags"]
+    records = clean_records(tmp_path, fail={CHUNKS[2].id})
+    assert "partial" in summarize(save(tmp_path, records, "2026-12-14_120001_long_sample.jsonl"))["flags"]
+
+
+def test_context_edited_by_decisions(tmp_path):
+    records = clean_records(tmp_path)
+    records[3]["input"]["context"] = records[3]["input"]["context"].replace("the", "THE", 1)
+    assert "edited-ctx (1)" in summarize(save(tmp_path, records))["flags"]
+
+
+def test_model_changed_during_the_run(tmp_path):
+    records = clean_records(tmp_path)
+    for r in records[6:]:
+        r["provider"], r["model"] = "ollama-openai", "qwen3.5:9b"
+    row = summarize(save(tmp_path, records))
+    assert "mixed-model" in row["flags"] and "+" in row["model"]
+
+
+def test_records_of_another_text(tmp_path):
+    records = clean_records(tmp_path)
+    records[0]["input"]["target"] = "This paragraph is not in the sample any more."
+    row = summarize(save(tmp_path, records))
+    assert "text-differs" in row["flags"] and "partial" in row["flags"]
+
+
+def test_dirty_repository(tmp_path):
+    records = clean_records(tmp_path)
+    records[0]["git_commit"] = "abc1234-dirty"
+    assert "dirty" in summarize(save(tmp_path, records))["flags"]
+
+
+def test_no_gold_and_unreadable(tmp_path):
+    row = summarize(save(tmp_path, clean_records(tmp_path), "2026-12-14_120000_smoke.jsonl"))
+    assert row["flags"].startswith("no-gold")
+    broken = tmp_path / "2026-12-14_120002_long_sample.jsonl"
+    broken.write_text("{not json\n", encoding="utf-8")
+    assert summarize(broken)["flags"].startswith("unreadable")
+    empty = tmp_path / "2026-12-14_120003_long_sample.jsonl"
+    empty.write_text("", encoding="utf-8")
+    assert summarize(empty)["flags"].startswith("unreadable")
+
+
+def test_table_counts_clean_runs(tmp_path):
+    rows = [summarize(save(tmp_path, clean_records(tmp_path))),
+            summarize(save(tmp_path, clean_records(tmp_path)[:3],
+                           "2026-12-14_120005_long_sample.jsonl"))]
+    table = format_table(rows)
+    assert "2 runs, 1 clean" in table and "partial" in table
