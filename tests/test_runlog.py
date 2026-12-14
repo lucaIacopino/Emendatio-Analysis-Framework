@@ -69,3 +69,23 @@ def test_one_line_per_call(tmp_path):
     for _ in range(3):
         logger.log("", TARGET, analysis=make_analysis())
     assert len(read_records(logger.path)) == 3
+
+
+def test_record_lists_the_changed_files(tmp_path):
+    """D-60: the list behind "-dirty", so that a run can be judged precisely."""
+    logger = RunLogger(CONFIG, label="test", runs_dir=tmp_path)
+    logger.log("", TARGET, error=AnalysisError("x"))
+    [record] = read_records(logger.path)
+    assert isinstance(record["git_changes"], list)
+    assert record["git_commit"].endswith("-dirty") == bool(record["git_changes"])
+
+
+def test_two_runs_in_the_same_second_get_two_files(tmp_path):
+    """Never append a run to another one (found in the test helper, D-60)."""
+    first = RunLogger(CONFIG, label="same", runs_dir=tmp_path)
+    first.log("", TARGET, error=AnalysisError("x"))
+    second = RunLogger(CONFIG, label="same", runs_dir=tmp_path)
+    if second.path.stem[:17] == first.path.stem[:17]:        # same second: suffix
+        assert second.path != first.path and second.path.stem.endswith("_same_2")
+    second.log("", TARGET, error=AnalysisError("y"))
+    assert len(read_records(first.path)) == 1 and len(read_records(second.path)) == 1

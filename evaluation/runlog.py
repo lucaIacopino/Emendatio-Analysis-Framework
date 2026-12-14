@@ -34,6 +34,18 @@ def git_commit() -> str:
         return "unknown"
 
 
+def git_changes() -> list[str]:
+    """Files that differ from the commit, as `git status --porcelain` lines
+    (" M llm/analyze.py", "?? docs_thesis_log.md", ...), every untracked file
+    listed: with them "-dirty" can be judged (code changed, or only other files)."""
+    try:
+        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"],
+                             cwd=REPO_DIR, capture_output=True, text=True, check=True).stdout
+        return [line for line in out.splitlines() if line.strip()]
+    except (OSError, subprocess.CalledProcessError):
+        return ["unknown"]
+
+
 def prompt_fingerprint() -> str:
     """Short hash of the prompt files: changes whenever any prompt text changes."""
     digest = hashlib.sha256()
@@ -55,10 +67,15 @@ class RunLogger:
         started = datetime.now()
         runs_dir.mkdir(parents=True, exist_ok=True)
         self.path = runs_dir / f"{started:%Y-%m-%d_%H%M%S}_{label}.jsonl"
+        n = 2
+        while self.path.exists():        # another run started in the same second:
+            self.path = runs_dir / f"{started:%Y-%m-%d_%H%M%S}_{label}_{n}.jsonl"   # never append to it
+            n += 1
         # Same for every record of this run: computed once.
         self.header = {
             "run": self.path.stem,
             "git_commit": git_commit(),
+            "git_changes": git_changes(),    # what "-dirty" means for this run (D-60)
             "prompt_version": config["prompt"]["version"],
             "prompt_hash": prompt_fingerprint(),
             "config": config,          # contains no secrets by design (D-21)

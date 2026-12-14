@@ -3,6 +3,9 @@
 Run logs are written with the real RunLogger, so their format is the one of
 real runs; the "model" is a dictionary of suggestions per chunk."""
 
+from pathlib import Path
+from tempfile import mkdtemp
+
 import pytest
 
 from core.anchor import anchor_suggestions
@@ -37,7 +40,10 @@ def write_run(tmp_path, per_chunk=None, fail=(), extra_records=()):
     (chunk id, [Suggestion]) logged after the others (a re-analysis)."""
     config = load_config("config/default.toml")
     select_provider(config)
-    logger = RunLogger(config, label="long_sample", runs_dir=tmp_path)
+    # A new folder per run: two runs started in the same second would otherwise
+    # share the file name (timestamp to the second) and be appended together.
+    Path(tmp_path).mkdir(parents=True, exist_ok=True)
+    logger = RunLogger(config, label="long_sample", runs_dir=Path(mkdtemp(dir=tmp_path)))
     reply = LLMReply(content="{}", thinking=None,
                      metrics={"prompt_tokens": 100, "output_tokens": 20, "total_s": 2.0})
     previous = ""
@@ -143,3 +149,13 @@ def test_f05_and_gold_from_the_run_name():
     assert f_beta(0, 0) == 0
     assert gold_for_run("runs/2026-12-09_173045_long_sample.jsonl").name == \
         "long_sample.gold.toml"
+    assert gold_for_run("runs/2026-12-09_173045_long_sample_2.jsonl").name == \
+        "long_sample.gold.toml"                                 # same-second suffix
+
+
+def test_gold_of_a_sample_whose_name_ends_with_a_number(tmp_path, monkeypatch):
+    import evaluation.metrics as metrics
+    monkeypatch.setattr(metrics, "SAMPLES_DIR", tmp_path)
+    (tmp_path / "text_2.gold.toml").write_text("", encoding="utf-8")
+    assert gold_for_run("runs/2026-12-14_120000_text_2.jsonl").name == "text_2.gold.toml"
+    assert gold_for_run("runs/2026-12-14_120000_other_3.jsonl").name == "other.gold.toml"

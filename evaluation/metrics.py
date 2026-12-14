@@ -45,9 +45,18 @@ def read_run(path: str | Path) -> list[dict]:
 
 
 def gold_for_run(path: str | Path) -> Path:
-    """runs/<date>_<time>_<label>.jsonl -> samples/<label>.gold.toml"""
+    """runs/<date>_<time>_<label>[_<n>].jsonl -> samples/<label>.gold.toml
+
+    The full label is tried first (a sample may be called e.g. "text_2"); only if
+    that gold does not exist, a trailing "_<n>" (two runs started in the same
+    second, D-60) is removed.
+    """
     label = re.sub(r"^\d{4}-\d{2}-\d{2}_\d{6}_", "", Path(path).stem)
-    return SAMPLES_DIR / f"{label}.gold.toml"
+    full = SAMPLES_DIR / f"{label}.gold.toml"
+    if full.exists():
+        return full
+    base = re.sub(r"_\d+$", "", label)
+    return SAMPLES_DIR / f"{base}.gold.toml"
 
 
 def f_beta(precision: float, recall: float, beta: float = 0.5) -> float:
