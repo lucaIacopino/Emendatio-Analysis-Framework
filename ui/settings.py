@@ -1,4 +1,5 @@
-"""User settings: look and mode chosen inside the app (C-09, D-52).
+"""User settings chosen inside the app: look and mode (C-09, D-52), provider,
+model and API keys (D-54, D-55).
 
 They are saved per user, in $XDG_CONFIG_HOME/emendatio/settings.toml
 (default ~/.config/emendatio/settings.toml), and read after
@@ -11,12 +12,16 @@ import json
 import tomllib
 from pathlib import Path
 
+from textual import work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Label, RadioButton, RadioSet
+from textual.widgets import Button, Input, Label, RadioButton, RadioSet, Select
 
 from core.userdir import user_config_dir
+from llm.analyze import ProviderError, list_models
+from llm.keys import find_api_key, keys_path, needs_key, save_api_key
+from llm.providers import ProviderConfigError, profile_names, select_provider
 from ui.looks import LOOKS, MODES
 
 USER_KEYS = ("look", "mode")          # the only keys a user may override
@@ -52,15 +57,96 @@ def ui_preferences(config: dict, settings: dict) -> dict:
     return merged
 
 
-def save_user_settings(look: str, mode: str, path: Path | None = None) -> Path:
-    """Write the user settings file (creating its folder)."""
+def save_user_settings(look: str, mode: str, path: Path | None = None,
+                       provider: str | None = None, model: str | None = None) -> Path:
+    """Write the user settings file (creating its folder).
+
+    [ui] look/mode are preferences (D-52); [llm] provider/model are the model
+    chosen in the app (D-55). Keys are never written here (keys.toml, D-54).
+    """
     path = path or user_settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     # json.dumps of a plain string is also a valid TOML string
-    path.write_text("# Emendatio user settings (written by the app, Settings: o)\n"
-                    f"[ui]\nlook = {json.dumps(look)}\nmode = {json.dumps(mode)}\n",
-                    encoding="utf-8")
+    text = ("# Emendatio user settings (written by the app, Settings: o)\n"
+            f"[ui]\nlook = {json.dumps(look)}\nmode = {json.dumps(mode)}\n")
+    if provider:
+        text += f"\n[llm]\nprovider = {json.dumps(provider)}\nmodel = {json.dumps(model or '')}\n"
+    path.write_text(text, encoding="utf-8")
     return path
+
+
+def key_status(name: str, profile: dict) -> str:
+    """Where the key of a profile is, for the user (never the key itself)."""
+    _, where = find_api_key(name, profile)
+    return {"not needed": "no key needed", "missing": "key missing",
+            "file": "key saved"}.get(where, f"key from {where.removeprefix('env:')}")
+
+
+class KeyScreen(ModalScreen[bool]):
+    """Enter an API key (hidden) or the path of a file that contains it (D-54)."""
+
+    DEFAULT_CSS = """
+    KeyScreen { align: center middle; }
+    #key-box { width: 72; max-width: 95%; height: auto; border: round $warning;
+               padding: 1 2; background: $surface; }
+    #key-box Input { margin-bottom: 1; }
+    #key-box Label { width: 100%; }                  /* long lines wrap, never cut */
+    #key-buttons { height: auto; }
+    #key-buttons Button { margin-right: 2; }
+    """
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, provider: str, variable: str):
+        super().__init__()
+        self.provider, self.variable = provider, variable
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="key-box"):
+            yield Label(f"[b]API key for {self.provider}[/b]")
+            yield Label("Paste the key (it stays hidden):")
+            yield Input(password=True, id="key-input")
+            yield Label("…or the path of a file that contains it:")
+            yield Input(placeholder="e.g. ~/Downloads/gemini_key.txt", id="key-file")
+            yield Label(f"[dim]Saved in {keys_path()} (readable only by you). "
+                        f"The variable {self.variable}, if set, wins.[/dim]")
+            with Horizontal(id="key-buttons"):
+                yield Button("Save", id="key-save", compact=True)
+                yield Button("Cancel (Esc)", id="key-cancel", compact=True)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        if event.button.id == "key-save":
+            self.action_save()
+        else:
+            self.action_cancel()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.action_save()
+
+    def action_save(self) -> None:
+        key = self.query_one("#key-input", Input).value.strip()
+        file_path = self.query_one("#key-file", Input).value.strip()
+        if not key and file_path:
+            try:
+                key = Path(file_path).expanduser().read_text(encoding="utf-8").strip()
+            except OSError as error:
+                self.app.notify(f"Cannot read {file_path}: {error.strerror}",
+                                severity="error", timeout=6)
+                return
+        if not key:
+            self.app.notify("No key entered.", severity="warning", timeout=3)
+            return
+        try:
+            save_api_key(self.provider, key)
+        except OSError as error:
+            self.app.notify(f"Could not save the key: {error}", severity="error", timeout=8)
+            return
+        self.app.notify(f"Key for {self.provider} saved.", timeout=4)
+        self.dismiss(True)
+
+    def action_cancel(self) -> None:
+        self.dismiss(False)
 
 
 class SettingsScreen(ModalScreen[bool]):
@@ -68,11 +154,16 @@ class SettingsScreen(ModalScreen[bool]):
 
     DEFAULT_CSS = """
     SettingsScreen { align: center middle; }
-    #settings-box { width: 76; max-width: 95%; height: auto; border: round $accent;
-                    padding: 1 2; background: $surface; }
+    #settings-box { width: 80; max-width: 95%; height: auto; max-height: 95%;
+                    border: round $accent; padding: 1 2; background: $surface; }
     #settings-box RadioSet { width: 100%; margin-bottom: 1; }
+    #settings-box > Label { width: 100%; }
+    #settings-box .row { height: auto; margin-bottom: 1; }
+    #settings-box .row Label { padding: 0 1 0 0; }
+    #model-input { width: 1fr; }
+    #model-list { width: 100%; margin-bottom: 1; }
     #settings-buttons { height: auto; }
-    #settings-buttons Button { margin-right: 2; }
+    #settings-buttons Button, .row Button { margin-right: 2; }
     """
     BINDINGS = [("escape", "cancel", "Cancel")]
 
@@ -83,7 +174,7 @@ class SettingsScreen(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         app = self.app
         self.before = (app.look.name, app.mode)
-        with Vertical(id="settings-box"):
+        with VerticalScroll(id="settings-box"):
             yield Label("[b]Settings[/b] · changes are shown at once")
             yield Label("Look")
             with RadioSet(id="look-set"):
@@ -95,18 +186,95 @@ class SettingsScreen(ModalScreen[bool]):
                 for mode in MODES:
                     yield RadioButton(mode, name=mode, id=f"mode-{mode}",
                                       value=mode == app.mode)
+            if app.config is not None:
+                yield from self.compose_model()
             yield Label(f"[dim]Save writes {user_settings_path()}[/dim]")
             with Horizontal(id="settings-buttons"):
                 yield Button("Save (s)", id="settings-save", compact=True)
                 yield Button("Cancel (c)", id="settings-cancel", compact=True)
 
+    # --- model section (D-55) ---------------------------------------------------
+    def compose_model(self) -> ComposeResult:
+        llm = self.app.config["llm"]
+        current = llm["provider"]
+        yield Label("Model (applied with Save; the next chunks use it)")
+        with RadioSet(id="provider-set"):
+            for name in profile_names(self.app.config):
+                profile = llm[name]
+                label = f"{name:<14} {profile.get('model') or '(no model)':<20} " \
+                        f"{key_status(name, profile)}"
+                yield RadioButton(label, name=name, id=f"provider-{name}",
+                                  value=name == current)
+        with Horizontal(classes="row"):
+            yield Label("Model name:")
+            yield Input(value=llm[current].get("model", ""), id="model-input")
+            yield Button("List models", id="settings-list-models", compact=True)
+        yield Select([], prompt="(models of the provider: press List models)",
+                     id="model-list")
+        with Horizontal(classes="row"):
+            yield Label("", id="key-status")
+            yield Button("Set key…", id="settings-set-key", compact=True)
+
+    def on_mount(self) -> None:
+        if self.app.config is not None:
+            self.show_provider(self.app.config["llm"]["provider"], keep_model=True)
+
+    def chosen_provider(self) -> str:
+        return self.query_one("#provider-set", RadioSet).pressed_button.name
+
+    def show_provider(self, name: str, keep_model: bool = False) -> None:
+        """Model field, model list and key status for the provider just chosen."""
+        profile = self.app.config["llm"][name]
+        if not keep_model:
+            self.query_one("#model-input", Input).value = profile.get("model", "")
+        self.query_one("#model-list", Select).set_options([])
+        self.query_one("#key-status", Label).update(f"{name}: {key_status(name, profile)}")
+        self.query_one("#settings-set-key", Button).disabled = not needs_key(profile)
+
+    @work(thread=True, exclusive=True, group="models")
+    def fetch_models(self, name: str) -> None:
+        """Ask the provider for its models (network: in a thread, the UI stays free)."""
+        config = {**self.app.config, "llm": {**self.app.config["llm"], "provider": name}}
+        try:
+            models = list_models(config)
+        except ProviderError as error:
+            self.app.call_from_thread(self.app.notify, f"Cannot list models: {error}",
+                                      severity="error", timeout=10)
+            return
+        self.app.call_from_thread(self.show_models, models)
+
+    def show_models(self, models: list[str]) -> None:
+        self.query_one("#model-list", Select).set_options([(m, m) for m in models])
+        self.app.notify(f"{len(models)} models: choose one in the list.", timeout=3)
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if isinstance(event.value, str):
+            self.query_one("#model-input", Input).value = event.value
+
+    def key_saved(self, saved: bool | None) -> None:
+        if saved:
+            self.refresh_provider_labels()
+            self.show_provider(self.chosen_provider(), keep_model=True)
+
+    def refresh_provider_labels(self) -> None:
+        llm = self.app.config["llm"]
+        for name in profile_names(self.app.config):
+            self.query_one(f"#provider-{name}", RadioButton).label = \
+                f"{name:<14} {llm[name].get('model') or '(no model)':<20} " \
+                f"{key_status(name, llm[name])}"
+
     def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
-        """Live preview of the new choice."""
+        """Live preview of the look; the provider only updates its fields."""
+        if event.radio_set.id == "provider-set":
+            self.show_provider(event.pressed.name)
+            return
         look = self.query_one("#look-set", RadioSet).pressed_button.name
         mode = self.query_one("#mode-set", RadioSet).pressed_button.name
         self.app.apply_look(look, mode)
 
     def on_key(self, event) -> None:
+        if isinstance(self.focused, Input):
+            return                                   # typing a model name, not a command
         if event.key.lower() == "s":
             event.stop()
             self.action_save()
@@ -116,14 +284,35 @@ class SettingsScreen(ModalScreen[bool]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()                                 # not a toolbar button of the app
-        if event.button.id == "settings-save":
+        button = event.button.id
+        if button == "settings-save":
             self.action_save()
+        elif button == "settings-list-models":
+            self.fetch_models(self.chosen_provider())
+        elif button == "settings-set-key":
+            name = self.chosen_provider()
+            variable = self.app.config["llm"][name].get("api_key_env", "")
+            self.app.push_screen(KeyScreen(name, variable), self.key_saved)
         else:
             self.action_cancel()
 
     def action_save(self) -> None:
+        provider = model = None
+        if self.app.config is not None:
+            provider = self.chosen_provider()
+            model = self.query_one("#model-input", Input).value.strip()
+            try:
+                self.app.set_provider(provider, model)
+            except ProviderConfigError as error:
+                self.app.notify(str(error), severity="error", timeout=8)
+                return                               # the dialog stays open
+            profile = self.app.config["llm"][provider]
+            if find_api_key(provider, profile)[0] is None:
+                self.app.notify(f"No API key for {provider} yet: use Set key…, "
+                                "or the analysis will stop.", severity="warning", timeout=8)
         try:
-            path = save_user_settings(self.app.look.name, self.app.mode)
+            path = save_user_settings(self.app.look.name, self.app.mode,
+                                      provider=provider, model=model)
         except OSError as error:
             self.app.notify(f"Could not save the settings: {error}", severity="error",
                             timeout=8)

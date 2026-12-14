@@ -244,7 +244,8 @@ def main() -> int:
         analyzer = make_analyzer(config, RunLogger(config, label=label))
     EmendatioApp(document, doc_format, file_label, f"{provider}: {model} · {language}",
                  analyzer=analyzer, look=look.name, mode=mode,
-                 source_path=args.file).run()   # None for the sample: nothing to save
+                 source_path=args.file,         # None for the sample: nothing to save
+                 config=config).run()           # provider can be changed in Settings
     return 0
 
 

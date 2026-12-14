@@ -36,6 +36,7 @@ from core.anchor import Anchor
 from core.document import ChunkItem, Document, DocumentError, save_corrected
 from llm.analyze import AnalysisError, ProviderError
 from llm.schema import AnalysisResult
+from llm.providers import current_profile, select_provider
 from ui.looks import ALL_CSS, HIGHLIGHT, resolve_look
 from ui.settings import SettingsScreen
 from ui.render import render_source
@@ -230,14 +231,16 @@ class EmendatioApp(App):
     def __init__(self, document: Document, doc_format: str, file_label: str,
                  model_label: str, analyzer: Analyzer | None = None,
                  look: str | None = None, mode: str | None = None,
-                 source_path: Path | None = None):
+                 source_path: Path | None = None, config: dict | None = None):
         super().__init__()
         self.look, self.mode = resolve_look(look, mode)   # visual style (D-47)
         self.hl = HIGHLIGHT[self.mode]                     # highlight tones for the mode
         self.document = document
         self.doc_format = doc_format
         self.analyzer = analyzer            # None: no analysis (UI only)
+        self.file_label = file_label
         self.base_title = f"{file_label} · {doc_format} · {model_label}"
+        self.config = config                # the running configuration (provider, D-55)
         self.active = 0                     # active chunk
         self.current: int | None = None     # current suggestion id
         self.source_path = source_path      # None: built-in sample, nothing to save
@@ -245,6 +248,7 @@ class EmendatioApp(App):
         self.queue: set[int] = set()        # chunks waiting for the analysis worker
         self.toolbar_width: int | None = None   # width of the toolbar on one row (C-10)
         self.stopped_reason: str | None = None  # why the queue stopped (server down, ...)
+        self.stopped_kind = ""                  # its ProviderError kind (what to suggest)
         self.analysis_running = False
 
     # --- layout ------------------------------------------------------------
@@ -314,6 +318,20 @@ class EmendatioApp(App):
             for index in range(len(self.document.chunks)):
                 self.update_chunk_views(index)
             self.show_details()
+
+    def set_provider(self, provider: str, model: str) -> None:
+        """Switch provider and model while the app runs (Settings, D-55).
+
+        The analyzer reads the same configuration object, so the next chunks
+        are analyzed with the new model; the run log records it per record.
+        Raises ProviderConfigError if the choice cannot work.
+        """
+        select_provider(self.config, provider, model)
+        name, profile = current_profile(self.config)
+        language = self.config["document"]["language"]
+        self.base_title = f"{self.file_label} · {self.doc_format} · " \
+                          f"{name}: {profile['model']} · {language}"
+        self.refresh_status()
 
     def action_settings(self) -> None:
         """o: settings dialog (look and mode), also in the Ctrl+P palette."""
@@ -573,8 +591,7 @@ class EmendatioApp(App):
             if self.stopped_reason and item.state in ("pending", "error"):
                 if item.state == "pending":
                     text.append(f"\nThe analysis stopped: {self.stopped_reason}.")
-                text.append("\nWhen it is solved (e.g. Ollama started again), "
-                            "press Ctrl+R or click Re-analyze.", style="bold")
+                text.append("\n" + self.restart_hint(), style="bold")
             elif item.state == "error":
                 text.append("\nPress Ctrl+R or click Re-analyze to try this chunk again.",
                             style="bold")
@@ -645,8 +662,8 @@ class EmendatioApp(App):
             try:
                 result, anchors = self.analyzer(context, self.document.chunks[index].chunk.text)
             except ProviderError as error:            # the model could not answer (D-50)
-                if error.stops_queue:                 # server down / model missing
-                    self.call_from_thread(self._stop_analysis, index, str(error))
+                if error.stops_queue:                 # server down, model missing, key, quota
+                    self.call_from_thread(self._stop_analysis, index, str(error), error.kind)
                     return
                 self.call_from_thread(self._fail_chunk, index, str(error))   # e.g. timeout
                 continue
@@ -686,14 +703,26 @@ class EmendatioApp(App):
         self.document.set_error(index, message)
         self.refresh_chunk(index)
 
-    def _stop_analysis(self, index: int, message: str) -> None:
-        self.stopped_reason = message                 # also shown in the details pane
+    def restart_hint(self) -> str:
+        """What to do after a stop, depending on why it stopped (D-50, D-54, D-56)."""
+        if self.stopped_kind == "auth":
+            return "Add or fix the API key in Settings (o), then press Ctrl+R or click Re-analyze."
+        if self.stopped_kind == "rate_limited":
+            return ("Free-tier limit reached: wait a minute (or change provider in "
+                    "Settings, o), then press Ctrl+R or click Re-analyze.")
+        if self.stopped_kind == "model_missing":
+            return ("Choose an available model in Settings (o) or install it, "
+                    "then press Ctrl+R or click Re-analyze.")
+        return "When it is solved (e.g. Ollama started again), press Ctrl+R or click Re-analyze."
+
+    def _stop_analysis(self, index: int, message: str, kind: str = "") -> None:
+        self.stopped_reason, self.stopped_kind = message, kind   # shown in the details pane
         self._fail_chunk(index, message)
         self.queue.clear()                            # Ctrl+R asks again later
         self.analysis_running = False
         self.refresh_status()
         self.show_details()
-        self.notify(f"Analysis stopped: {message}. Fix it, then Ctrl+R retries.",
+        self.notify(f"Analysis stopped: {message}. {self.restart_hint()}",
                     severity="error", timeout=15)
 
     def refresh_from(self, index: int) -> None:
