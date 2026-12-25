@@ -11,7 +11,7 @@ import pytest
 from core.anchor import anchor_suggestions
 from core.chunking import chunk_document
 from evaluation.gold import load_gold
-from evaluation.metrics import evaluate, f_beta, gold_for_run, read_run
+from evaluation.metrics import evaluate, f_beta, format_report, gold_for_run, read_run
 from evaluation.runlog import RunLogger
 from llm.analyze import Analysis, AnalysisError
 from llm.config import load_config
@@ -108,6 +108,85 @@ def test_over_correction(tmp_path):
     report = evaluate(write_run(tmp_path, {clean.id: [sug(word, word + "s")]}), GOLD)
     assert report.suggestions["over_correction"] == 1
     assert report.others[0]["kind"] == "over_correction"
+
+
+EMPTY = "A typical configuration looks like this:"      # proposed as it is by the model (en_GB)
+
+
+def chunk_with(words):
+    return next(c for c in CHUNKS if words in c.text)
+
+
+def test_a_suggestion_that_changes_nothing(tmp_path):
+    """D-82: not an over-correction, but still in the denominator of the precision."""
+    report = evaluate(write_run(tmp_path, {
+        chunk_of(1).id: [sug("has became", "has become")],
+        chunk_with(EMPTY).id: [sug(EMPTY, EMPTY)]}), GOLD)
+    assert report.suggestions["no_change"] == 1 and report.suggestions["over_correction"] == 0
+    assert report.suggestions["anchored"] == 2 and report.precision == 0.5
+    assert [(o["kind"], o["original"]) for o in report.others] == [("no_change", EMPTY)]
+    assert "0 over-corrections, 1 no change" in format_report(report)
+
+
+def test_an_empty_suggestion_on_an_error_detects_nothing(tmp_path):
+    """The words of the error proposed as they are: the error is missed, not detected."""
+    report = evaluate(write_run(tmp_path, {chunk_of(9).id: [sug("can effect", "can effect")]}),
+                      GOLD)
+    assert status(report, 9) == "missed" and report.gold["detected"] == 0
+    assert report.suggestions["no_change"] == 1 and report.suggestions["wrong"] == 0
+
+
+def test_what_counts_is_the_text_and_not_the_quote(tmp_path):
+    """A quote that is not exact (fuzzy anchor) takes the place of the words of the text."""
+    lower = EMPTY.replace("A typical", "a typical")
+    where = chunk_with(EMPTY).id
+    report = evaluate(write_run(tmp_path, {where: [sug(lower, EMPTY)]}), GOLD)
+    assert report.suggestions["no_change"] == 1             # "A" is already there
+    report = evaluate(write_run(tmp_path, {where: [sug(lower, lower)]}), GOLD)
+    assert report.suggestions["over_correction"] == 1       # it would write "a"
+
+
+def test_an_empty_suggestion_that_is_not_in_the_chunk(tmp_path):
+    """Not anchored: it stays leakage or unanchored, outside the precision."""
+    second, quote = CHUNKS[1], CHUNKS[0].text.split(".")[0][:30]
+    report = evaluate(write_run(tmp_path, {second.id: [
+        sug(quote, quote), sug("words that appear nowhere at all",
+                               "words that appear nowhere at all")]}), GOLD)
+    assert report.suggestions["context_leakage"] == 1 and report.suggestions["unanchored"] == 1
+    assert report.suggestions["no_change"] == 0
+
+
+def recorded_run(tmp_path, missed=(), empty=False):
+    """A run with the suggestions of the real ones (session 11): the errors of the
+    gold except `missed`, the four known over-corrections, the empty suggestion."""
+    text, plan = GOLD.text, {}
+    for e in GOLD.errors:
+        if e.id not in missed:
+            start = max(text.rfind(s, 0, e.start - 1) for s in " \n") + 1
+            end = min(text.find(s, e.end + 1) for s in " \n")
+            plan.setdefault(chunk_of(e.id).id, []).append((start, sug(
+                text[start:end], text[start:e.start] + e.expected[0] + text[e.end:end])))
+    others = [("organised", "organized"), ("Mixed precision", "Mixed-precision"),
+              ("improvement of the accuracy", "improvement in accuracy"),
+              ("In the first epochs", "In the first epoch")]
+    for original, replacement in others + ([(EMPTY, EMPTY)] if empty else []):
+        plan.setdefault(chunk_with(original).id, []).append(
+            (text.find(original), sug(original, replacement)))
+    return evaluate(write_run(tmp_path, {
+        chunk: [s for _, s in sorted(found, key=lambda f: f[0])]
+        for chunk, found in plan.items()}), GOLD)
+
+
+@pytest.mark.parametrize("missed, empty, kinds, numbers", [
+    ((), False, (17, 0, 4, 0), ("0.810", "1.000", "0.842")),            # English
+    ((17,), True, (16, 0, 4, 1), ("0.762", "0.941", "0.792")),          # British English
+])
+def test_the_numbers_already_recorded_do_not_change(tmp_path, missed, empty, kinds, numbers):
+    """Precision, recall and F0.5 of the runs in the thesis log, before and after D-82."""
+    report = recorded_run(tmp_path, missed, empty)
+    s = report.suggestions
+    assert (s["correct"], s["wrong"], s["over_correction"], s["no_change"]) == kinds
+    assert tuple(f"{x:.3f}" for x in (report.precision, report.recall, report.f05)) == numbers
 
 
 def test_context_leakage_and_unanchored(tmp_path):

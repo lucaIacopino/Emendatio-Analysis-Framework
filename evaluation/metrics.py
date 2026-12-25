@@ -15,9 +15,12 @@ How a run is compared with the gold (rule agreed with Luca, D-58):
   gives another text; MISSED otherwise;
 - a suggestion that corrects an error is CORRECT, one that touches an error
   but gets it wrong is WRONG, one that touches no error is an OVER-CORRECTION;
+- a suggestion that, applied, leaves the text as it is (the proposed text is the
+  one already there) is NO CHANGE, wherever it is: it detects nothing and
+  corrects nothing, but the user would have to read it (D-82);
   a suggestion that could not be anchored is CONTEXT LEAKAGE if its quote is
   in the context (the previous chunk), otherwise UNANCHORED;
-- precision = correct / anchored suggestions; recall = corrected / gold errors;
+- precision = correct / anchored suggestions (NO CHANGE included); recall = corrected / gold errors;
   F0.5 weights precision more (a corrector that invents errors is worse than
   one that misses some), as usual in grammatical error correction.
 """
@@ -89,7 +92,7 @@ class Report:
     f05: float = 0.0
     by_category: dict = field(default_factory=dict)
     errors: list = field(default_factory=list)          # one line per gold error
-    others: list = field(default_factory=list)          # over-corrections, leakage, ...
+    others: list = field(default_factory=list)          # over-corrections, no change, ...
     timing: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
 
@@ -155,6 +158,12 @@ def evaluate(records: list[dict], gold: Gold, run_name: str = "") -> Report:
             counts["correct"] += 1
             corrected.setdefault(hit.id, sug)
             continue
+        if applied == text:
+            counts["no_change"] += 1
+            report.others.append({"kind": "no_change", "original": sug.original,
+                                  "replacement": sug.replacement, "category": sug.category,
+                                  "explanation": sug.explanation})
+            continue
         near = next((e for e in gold.errors if _near(edit, e)), None)
         if near is not None:
             counts["wrong"] += 1
@@ -186,8 +195,8 @@ def evaluate(records: list[dict], gold: Gold, run_name: str = "") -> Report:
                      "failed": len(failed_chunks),
                      "not_analyzed": len(text_chunks) - len(last)}
     report.suggestions = {k: counts[k] for k in ("total", "anchored", "correct", "wrong",
-                                                 "over_correction", "context_leakage",
-                                                 "unanchored")}
+                                                 "over_correction", "no_change",
+                                                 "context_leakage", "unanchored")}
     report.gold = {"total": len(gold.errors), "corrected": len(corrected),
                    "detected": len(detected), "missed": len(gold.errors) - len(corrected)
                    - len(detected), "in_failed_chunks": len(in_failed)}
@@ -217,7 +226,8 @@ def format_report(report: Report) -> str:
              f"{g['detected']} | missed {g['missed']}"
              + (f" ({g['in_failed_chunks']} in failed chunks)" if g["in_failed_chunks"] else ""),
              f"SUGGESTIONS  {s['total']} total | {s['anchored']} anchored: {s['correct']} correct, "
-             f"{s['wrong']} wrong, {s['over_correction']} over-corrections | "
+             f"{s['wrong']} wrong, {s['over_correction']} over-corrections, "
+             f"{s['no_change']} no change | "
              f"{s['context_leakage']} context leakage, {s['unanchored']} unanchored",
              f"precision {report.precision:.3f} | recall {report.recall:.3f} | "
              f"F0.5 {report.f05:.3f}",

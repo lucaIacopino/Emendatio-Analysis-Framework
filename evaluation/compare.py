@@ -50,7 +50,7 @@ RESULT_PATHS = ("core/", "llm/", "ui/", "evaluation/", "prompts/", "config/", "s
 COLD_START_S = 1.0
 
 COLUMNS = ["run", "model", "lang", "chunks_cfg", "prompt", "answers", "analyzed", "corrected",
-           "detected", "precision", "recall", "f05", "over", "leakage", "unanchored",
+           "detected", "precision", "recall", "f05", "over", "no_change", "leakage", "unanchored",
            "time_s", "tokens_in", "tokens_out", "attempts", "flags"]
 
 
@@ -172,6 +172,7 @@ def summarize(path: Path) -> dict:
         "corrected": f"{g['corrected']}/{g['total']}", "detected": g["detected"],
         "precision": f"{report.precision:.3f}", "recall": f"{report.recall:.3f}",
         "f05": f"{report.f05:.3f}", "over": s["over_correction"],
+        "no_change": s["no_change"],
         "leakage": s["context_leakage"], "unanchored": s["unanchored"],
         "time_s": report.timing["total_s"], "tokens_in": report.timing["prompt_tokens"],
         "tokens_out": report.timing["output_tokens"], "attempts": report.timing["attempts"],

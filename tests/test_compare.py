@@ -31,6 +31,14 @@ def test_a_clean_run_has_no_flags(tmp_path):
     assert row["analyzed"] == "12/12" and row["corrected"] == "1/17"
     assert row["model"] == "ollama:qwen3.5:9b" and row["chunks_cfg"] == "40-200"
     assert row["precision"] == "1.000" and row["time_s"] == 24.0
+    assert (row["over"], row["no_change"]) == (0, 0)
+
+
+def test_empty_suggestions_have_their_own_column(tmp_path):
+    row = summarize(save(tmp_path, clean_records(tmp_path, per_chunk={
+        chunk_of(1).id: [sug("has became", "has become"),
+                         sug("energy has both", "energy has both")]})))
+    assert (row["over"], row["no_change"], row["precision"]) == (0, 1, "0.500")
 
 
 def test_partial_run(tmp_path):
