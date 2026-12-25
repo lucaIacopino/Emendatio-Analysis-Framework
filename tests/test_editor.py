@@ -480,3 +480,20 @@ def test_an_unknown_editor_in_the_settings_is_auto():
     from ui.settings import editor_option
     assert editor_option({"editor": "notepad"}) == "auto" == editor_option({})
     assert editor_option({"editor": "Vim"}) == "vim"
+
+
+def test_the_editor_keeps_the_line_ending_of_the_file(session, tmp_path):
+    """D-84: the temporary file has \\n; what is saved has the ending of the document."""
+    path = tmp_path / "thesis.md"
+    path.write_bytes(SOURCE.replace("\n", "\r\n").encode())
+
+    async def check(app, pilot, analyzer):
+        app.line_ending = "\r\n"
+        session.write = lambda text: "Completely new.\n\nTwo lines.\n"
+        await pilot.press("x")
+        await settle(app, pilot)
+        await pilot.press("s")
+        await pilot.pause()
+        assert (tmp_path / "thesis.corrected.md").read_bytes() == \
+            b"Completely new.\r\n\r\nTwo lines.\r\n"
+    run(check, path=path)

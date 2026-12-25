@@ -20,6 +20,7 @@ from core.chunking import chunk_document
 from core.document import Document
 from core.options import (OptionError, format_language_table, resolve_format,
                           resolve_language)
+from core.textfile import read_text_file
 from evaluation.runlog import RunLogger
 from llm.analyze import AnalysisError, ProviderError, analyze, list_models
 from llm.config import load_config
@@ -213,10 +214,10 @@ def main() -> int:
         if not args.file.is_file():
             print(f"Error: the file '{args.file}' does not exist.")
             return 1
-        source = args.file.read_text(encoding="utf-8")
+        source, ending = read_text_file(args.file)
         file_label = args.file.name
     else:
-        source, file_label = SAMPLE_TEXT, "(sample text)"
+        source, ending, file_label = SAMPLE_TEXT, "\n", "(sample text)"
 
     try:
         supported = list(load_config(FORMATS_FILE))
@@ -258,6 +259,7 @@ def main() -> int:
                  line_numbers=line_numbers, summary=summary, editor=editor,
                  chunker=chunker,
                  source_path=args.file,         # None for the sample: nothing to save
+                 line_ending=ending,            # saved as it was (D-84)
                  config=config).run()           # provider can be changed in Settings
     return 0
 

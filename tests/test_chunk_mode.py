@@ -125,6 +125,30 @@ def test_a_whole_review_from_the_first_error_to_the_saved_file(start, tmp_path):
     assert copy.read_text(encoding="utf-8") == TEXT
 
 
+def test_a_file_written_on_windows_is_saved_as_it_was(start, tmp_path):
+    """D-84: compared by git with the original, only the corrected lines differ."""
+    source, saved = tmp_path / "tesi.md", tmp_path / "tesi.corrected.md"
+    source.write_bytes(TEXT.replace("\n", "\r\n").encode())
+    expected = TEXT
+    for error in sorted(GOLD.errors, key=lambda e: -e.start):
+        expected = expected[:error.start] + error.expected[0] + expected[error.end:]
+
+    async def check(app, pilot):
+        assert app.document.source == TEXT                  # inside, always \n
+        await pilot.press("n") if app.current is None else None
+        await pilot.press(*"a" * 17)
+        assert app.save_now()
+    log = start(["-f", str(source)], check)
+    assert saved.read_bytes() == expected.replace("\n", "\r\n").encode()
+    assert source.read_bytes() == TEXT.replace("\n", "\r\n").encode()
+    assert all("\r" not in r["input"]["target"] + r["input"]["context"] for r in read_run(log))
+
+    wrong = {TEXT.count("\n", 0, e.start) for e in GOLD.errors}
+    diff = subprocess.run(["git", "diff", "--no-index", "--numstat", str(source), str(saved)],
+                          capture_output=True, text=True).stdout.split()
+    assert diff[:2] == [str(len(wrong))] * 2
+
+
 def test_the_run_log_feeds_the_metrics_as_before(start):
     async def check(app, pilot):
         pass

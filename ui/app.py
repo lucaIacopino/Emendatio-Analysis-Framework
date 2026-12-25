@@ -85,7 +85,7 @@ class EmendatioApp(App):
                  look: str | None = None, mode: str | None = None,
                  source_path: Path | None = None, config: dict | None = None,
                  line_numbers: bool = True, summary: str = "tree", editor: str = AUTO,
-                 chunker: Chunker | None = None):
+                 chunker: Chunker | None = None, line_ending: str = "\n"):
         super().__init__()
         self.look, self.mode = resolve_look(look, mode)   # visual style (D-47)
         self.document = document
@@ -103,6 +103,7 @@ class EmendatioApp(App):
         self.cursor = 0                     # where the user is, in the reference text
         self.current: int | None = None     # current suggestion id
         self.source_path = source_path      # None: built-in sample, nothing to save
+        self.line_ending = line_ending      # of the source file, used when saving (D-84)
         self.saved_text = document.source   # text of the last save (D-49)
         self.queue: set[int] = set()        # chunks waiting for the analysis worker
         self.stopped_reason: str | None = None  # why the queue stopped (server down, ...)
@@ -759,7 +760,7 @@ class EmendatioApp(App):
 
     def save_now(self) -> bool:
         try:
-            path = save_corrected(self.document, self.source_path)
+            path = save_corrected(self.document, self.source_path, self.line_ending)
         except OSError as error:
             self.notify(f"Could not save: {error}", severity="error", timeout=8)
             return False
