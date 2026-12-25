@@ -63,8 +63,7 @@ def anchor_record(index: int, anchor: Anchor) -> dict:
 class RunLogger:
     """Appends one record per analyzed chunk to runs/<timestamp>_<label>.jsonl."""
 
-    def __init__(self, config: dict, label: str = "run", runs_dir: Path = RUNS_DIR,
-                 warm_up: bool = False):
+    def __init__(self, config: dict, label: str = "run", runs_dir: Path = RUNS_DIR):
         started = datetime.now()
         runs_dir.mkdir(parents=True, exist_ok=True)
         self.path = runs_dir / f"{started:%Y-%m-%d_%H%M%S}_{label}.jsonl"
@@ -77,7 +76,6 @@ class RunLogger:
             "run": self.path.stem,
             "git_commit": git_commit(),
             "git_changes": git_changes(),    # what "-dirty" means for this run (D-60)
-            "warm_up": warm_up,              # the model was called before the run (D-80)
             "prompt_version": config["prompt"]["version"],
             "prompt_hash": prompt_fingerprint(),
             "config": config,          # contains no secrets by design (D-21)

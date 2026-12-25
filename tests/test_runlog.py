@@ -41,7 +41,6 @@ def test_success_record_has_everything(tmp_path):
     assert record["anchors"] == [{"suggestion": 0, "outcome": "exact",
                                   "start": 4, "end": 17, "score": 1.0}]
     assert record["error"] is None
-    assert record["warm_up"] is False           # only an experiment warms the model up
 
 
 def test_failure_record_keeps_attempts(tmp_path):
