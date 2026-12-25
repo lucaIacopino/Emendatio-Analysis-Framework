@@ -24,6 +24,7 @@ from typing import Literal
 
 from core.anchor import Anchor
 from core.chunking import Chunk
+from core.lines import LineIndex
 from llm.schema import AnalysisResult, Suggestion
 
 ChunkState = Literal["pending", "analyzing", "clean", "has_suggestions",
@@ -136,6 +137,7 @@ class Document:
 
     def __init__(self, source: str, chunks: list[Chunk]):
         self.source = source
+        self.lines = LineIndex(source)      # hard lines: every reference uses them (D-66)
         self.chunks = [ChunkItem(c, "skipped" if c.kind == "code" else "pending")
                        for c in chunks]
         self.suggestions: dict[int, SuggestionItem] = {}
@@ -258,6 +260,16 @@ class Document:
     def edit_of(self, sid: int) -> Edit | None:
         """Effective edit of a suggestion in source coordinates (for highlighting)."""
         return self._edit_of(self.suggestions[sid])
+
+    def chunk_lines(self, chunk_id: int) -> tuple[int, int]:
+        """First and last hard line of a chunk (numbers of the whole document)."""
+        chunk = self.chunks[chunk_id].chunk
+        return self.lines.lines_of(chunk.start, chunk.end)
+
+    def suggestion_lines(self, sid: int) -> tuple[int, int] | None:
+        """First and last hard line of the words a suggestion really changes."""
+        edit = self.edit_of(sid)
+        return None if edit is None else self.lines.lines_of(edit.start, edit.end)
 
     def corrected_span(self, sid: int) -> tuple[int, int] | None:
         """Where a suggestion is in the *current* text of its chunk (start, end).
