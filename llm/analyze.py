@@ -12,13 +12,13 @@ from dataclasses import dataclass, field
 from pydantic import ValidationError
 
 from llm.errors import AnalysisError, ProviderError
-from llm.ollama_adapter import chat_ollama, list_models_ollama
+from llm.ollama_adapter import chat_ollama, list_models_ollama, unload_model_ollama
 from llm.openai_adapter import chat_openai_compatible, list_models_openai_compatible
 from llm.prompt import build_messages
 from llm.schema import AnalysisResult, LLMReply
 
 __all__ = ["ADAPTERS", "Analysis", "AnalysisError", "ProviderError", "analyze",
-           "check_coherence", "list_models"]
+           "check_coherence", "list_models", "unload_model"]
 
 # adapter name (the profile's "adapter" key, D-53) -> function that sends the chat
 ADAPTERS = {
@@ -28,6 +28,10 @@ ADAPTERS = {
 MODEL_LISTS = {
     "ollama": list_models_ollama,
     "openai_compatible": list_models_openai_compatible,
+}
+# only a server that keeps the model in its memory and lets us free it (D-80)
+UNLOADERS = {
+    "ollama": unload_model_ollama,
 }
 SLEEP = time.sleep                     # tests replace it, to not really wait
 
@@ -41,6 +45,16 @@ def _adapter_name(config: dict) -> str:
 def list_models(config: dict) -> list[str]:
     """Models offered by the current provider (--list-models)."""
     return MODEL_LISTS[_adapter_name(config)](config)
+
+
+def unload_model(config: dict) -> bool:
+    """Remove the model from the memory of the server, so that the next call starts
+    from the same state every time (D-80). False if the provider has no way to do it."""
+    unload = UNLOADERS.get(_adapter_name(config))
+    if unload is None:
+        return False
+    unload(config)
+    return True
 
 
 @dataclass
