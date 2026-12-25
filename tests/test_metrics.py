@@ -45,7 +45,8 @@ def write_run(tmp_path, per_chunk=None, fail=(), extra_records=()):
     Path(tmp_path).mkdir(parents=True, exist_ok=True)
     logger = RunLogger(config, label="long_sample", runs_dir=Path(mkdtemp(dir=tmp_path)))
     reply = LLMReply(content="{}", thinking=None,
-                     metrics={"prompt_tokens": 100, "output_tokens": 20, "total_s": 2.0})
+                     metrics={"prompt_tokens": 100, "output_tokens": 20, "load_s": 0.0,
+                              "total_s": 2.0})
     previous = ""
     plan = [(c, (per_chunk or {}).get(c.id, [])) for c in CHUNKS]
     plan += [(next(c for c in CHUNKS if c.id == cid), s) for cid, s in extra_records]

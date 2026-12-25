@@ -18,6 +18,11 @@ that say when a row must not be compared with the others as it is:
   dirty (other) uncommitted changes only to other files (tests, docs, files waiting
                 to be moved): the results are those of the commit
   dirty (unknown) an older run log, without the list of changed files
+  cold-start    the first call of the run had to load the model (load_s of its
+                first attempt >= 1 s): a model just loaded can answer differently
+                from one already in memory, even at temperature 0 -- D-81
+  cold-start (unknown) the provider does not say how long the model took to load
+                (every OpenAI-compatible service), or the first call has no answer
   no-gold       no gold file for this run's sample: no metrics
   unreadable    the run log could not be read
 
@@ -39,6 +44,10 @@ from evaluation.metrics import evaluate, gold_for_run, read_run
 # Paths whose changes can change the results of a run (D-60).
 RESULT_PATHS = ("core/", "llm/", "ui/", "evaluation/", "prompts/", "config/", "scripts/",
                 "samples/", "main.py", "requirements.txt")
+
+# A first call that loads the model for at least this long is a cold start (D-81).
+# Measured with qwen3.5:9b: 6.9 to 13.4 s when it is loaded, 0.00 s when it is not.
+COLD_START_S = 1.0
 
 COLUMNS = ["run", "model", "lang", "chunks_cfg", "prompt", "answers", "analyzed", "corrected",
            "detected", "precision", "recall", "f05", "over", "leakage", "unanchored",
@@ -73,6 +82,16 @@ def dirty_kind(records: list[dict]) -> str:
            for line in changes):
         return "code"
     return "other"
+
+
+def cold_start(records: list[dict]) -> str:
+    """'cold' if the first call of the run loaded the model, 'warm' if the model was
+    already in memory, 'unknown' if the log does not say it (D-81)."""
+    attempts = records[0].get("attempts") or [{}]
+    load_s = (attempts[0].get("metrics") or {}).get("load_s")
+    if load_s is None:
+        return "unknown"
+    return "cold" if load_s >= COLD_START_S else "warm"
 
 
 def answers_fingerprint(records: list[dict], chunk_ids: dict[str, int]) -> str:
@@ -115,6 +134,9 @@ def summarize(path: Path) -> dict:
     kind = dirty_kind(records)
     if kind:
         flags.append(f"dirty ({kind})")
+    start = cold_start(records)
+    if start != "warm":
+        flags.append("cold-start" if start == "cold" else "cold-start (unknown)")
 
     try:
         gold = load_gold(gold_for_run(path))

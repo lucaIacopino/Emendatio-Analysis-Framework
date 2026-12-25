@@ -6,7 +6,7 @@ Every flag has a run that must raise it, and the clean run must raise none
 import json
 import shutil
 
-from evaluation.compare import dirty_kind, format_table, summarize
+from evaluation.compare import cold_start, dirty_kind, format_table, summarize
 from tests.test_metrics import CHUNKS, chunk_of, sug, write_run
 
 
@@ -84,6 +84,35 @@ def test_dirty_kinds():
     assert kind("unknown") == "code"                     # git failed: assume the worst
     assert dirty_kind([{"git_commit": "a-dirty"}]) == "unknown"     # older run log
     assert dirty_kind([{"git_commit": "a"}]) == ""
+
+
+def test_cold_start(tmp_path):
+    """D-81: the first call of the run loaded the model (6.87 s: a measured value)."""
+    records = clean_records(tmp_path)
+    records[0]["attempts"][0]["metrics"]["load_s"] = 6.87
+    assert summarize(save(tmp_path, records))["flags"] == "cold-start"
+    records[0]["attempts"][0]["metrics"]["load_s"] = 0.0
+    records[1]["attempts"][0]["metrics"]["load_s"] = 6.87       # not the first call
+    assert summarize(save(tmp_path, records))["flags"] == ""
+
+
+def test_cold_start_is_not_guessed(tmp_path):
+    """The generic adapter reports tokens and total time only (D-53)."""
+    records = clean_records(tmp_path)
+    for r in records:
+        del r["attempts"][0]["metrics"]["load_s"]
+        r["attempts"][0]["metrics"]["total_s"] = 20.0           # slow: not a proof
+    assert summarize(save(tmp_path, records))["flags"] == "cold-start (unknown)"
+
+
+def test_cold_start_threshold_and_missing_values():
+    def start(*metrics):
+        return cold_start([{"attempts": [{"metrics": m} for m in metrics]}])
+    assert start({"load_s": 1.0}) == "cold" and start({"load_s": 0.99}) == "warm"
+    assert start({"load_s": 0}) == "warm"                       # 0 is a value
+    assert start({"load_s": None}) == "unknown" and start(None) == "unknown"
+    assert start({"load_s": 13.21}, {"load_s": 0.0}) == "cold"  # first try, then a retry
+    assert start() == "unknown" and cold_start([{}]) == "unknown"    # failed: no answer
 
 
 def test_answers_fingerprint(tmp_path):
