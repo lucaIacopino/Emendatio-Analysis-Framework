@@ -102,7 +102,8 @@ def test_reanalysis_keeps_decisions_and_warns_about_lost_corrections():
         await pilot.press("ctrl+r")
         await settle(app, pilot)
         assert "Our experiments was" in app.document.corrected_text()
-        assert any("no longer proposed" in n for n in app.notes)
+        assert any(n.startswith("Line 3 analyzed again: 1 applied") and "no longer proposed" in n
+                   for n in app.notes)
         assert app.document.suggestions[app.document.chunks[0].suggestion_ids[0]].state \
             == "accepted"                                      # chunk 0 untouched
     run(check)

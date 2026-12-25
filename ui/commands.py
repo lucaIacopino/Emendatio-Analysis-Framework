@@ -40,7 +40,9 @@ COMMANDS = {command.action: command for command in [
     Command("summary_style('tree')", "Error summary: tree"),
     Command("summary_style('list')", "Error summary: list"),
     Command("toggle_summary_style", "Switch tree / list", "t"),
-    # Analysis
+    # Analysis: one application, two modes (D-65)
+    Command("mode('chunk')", "Chunk mode"),
+    Command("mode('document')", "Document mode (not available yet)"),
     Command("reanalyze", "Re-analyze what changed", "ctrl+r", "re-analyze"),
     # Settings, Help
     Command("settings", "Settings…", "o", "settings"),
@@ -56,7 +58,7 @@ MENUS: list[tuple[str, list[str | None]]] = [
                 "next", "previous", "step(1)", "step(-1)", "section(1)", "section(-1)"]),
     ("View", ["toggle_numbers", SEPARATOR, "summary_style('tree')", "summary_style('list')",
               "toggle_summary_style"]),
-    ("Analysis", ["reanalyze"]),
+    ("Analysis", ["reanalyze", SEPARATOR, "mode('chunk')", "mode('document')"]),
     ("Settings", ["settings"]),
     ("Help", ["help"]),
 ]

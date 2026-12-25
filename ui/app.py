@@ -261,6 +261,7 @@ class EmendatioApp(App):
             "summary_style('tree')": (True, self.summary_style == "tree"),
             "summary_style('list')": (True, self.summary_style == "list"),
             "reanalyze": (self.analyzer is not None and bool(self.to_reanalyze()), None),
+            "mode('chunk')": (True, True), "mode('document')": (False, False),
         }
 
     def available(self) -> list[tuple[str, str, str]]:
@@ -440,7 +441,9 @@ class EmendatioApp(App):
         self.refresh_all()
         if lost:                                      # D-38: applied, not proposed again
             changes = "; ".join(f"'{s.original}' → '{s.replacement}'" for s in lost)
-            self.notify(f"Chunk {index} re-analyzed: {len(lost)} applied correction(s) "
+            first, last = self.document.chunk_lines(index)
+            where = f"Line {first}" if first == last else f"Lines {first}-{last}"
+            self.notify(f"{where} analyzed again: {len(lost)} applied correction(s) "
                         f"no longer proposed and removed from the text: {changes}",
                         severity="warning", timeout=12)
 
@@ -653,6 +656,11 @@ class EmendatioApp(App):
         problem = save_view_settings(self.line_numbers, self.summary_style)
         if problem:
             self.notify(problem, severity="warning", timeout=6)
+
+    def action_mode(self, name: str) -> None:
+        """Analysis mode (D-65): only the chunk mode for now, document mode is phase 6."""
+        if name != "chunk":
+            self.notify("Document mode is not available yet.", timeout=3)
 
     def action_settings(self) -> None:
         """o: settings dialog, also in the Ctrl+P palette."""
