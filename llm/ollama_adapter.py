@@ -1,4 +1,4 @@
-"""Ollama adapter (see D-24, D-28, D-29, D-31, D-80).
+"""Ollama adapter (see D-24, D-28, D-29, D-31, D-80, D-85).
 
 The ONLY module that knows Ollama: it translates the provider-neutral
 configuration into Ollama's native API, sends the chat messages built by
@@ -19,6 +19,7 @@ from llm.schema import LLMReply
 UNLOAD_TIMEOUT_S = 30          # freeing the memory takes a moment after the request
 POLL_S = 0.2
 SLEEP = time.sleep             # tests replace it, to not really wait
+IDENTITY_TIMEOUT_S = 5         # two small questions to a server that has just answered
 
 
 def _seconds(nanoseconds: int | None) -> float:
@@ -96,6 +97,36 @@ def chat_ollama(config: dict, messages: list[dict], schema: dict) -> LLMReply:
     )
 
 
+def _listed_name(model: str) -> str:
+    """The name in the lists of Ollama: "name" is there as "name:latest" (a ":" before
+    a "/" is a port, not a tag)."""
+    return model if ":" in model.rsplit("/")[-1] else f"{model}:latest"
+
+
+def model_identity_ollama(config: dict) -> dict[str, str | None]:
+    """Version of the server and digest of the model of the current profile (D-85);
+    None for what cannot be known. Never raises: a run must not be lost for this.
+
+    Neither request touches the model in memory, so the answers do not change (D-80).
+    """
+    llm_cfg = config["llm"]
+    profile = llm_cfg[llm_cfg["provider"]]
+    host, version, digest = profile["host"], None, None
+    try:
+        url = host if "://" in host else f"http://{host}"
+        reply = httpx.get(f"{url.rstrip('/')}/api/version", timeout=IDENTITY_TIMEOUT_S)
+        version = reply.json()["version"]
+    except Exception:                               # whatever it is, it is not known
+        pass
+    try:
+        listed = _listed_name(profile["model"])
+        models = Client(host=host, timeout=IDENTITY_TIMEOUT_S).list().models
+        digest = next((m.digest for m in models if m.model == listed), None)
+    except Exception:
+        pass
+    return {"ollama_version": version or None, "model_digest": digest or None}
+
+
 def unload_model_ollama(config: dict) -> None:
     """Remove the model of the current profile from memory, like `ollama stop` (D-80).
 
@@ -106,8 +137,7 @@ def unload_model_ollama(config: dict) -> None:
     llm_cfg = config["llm"]
     profile = llm_cfg[llm_cfg["provider"]]
     model = profile["model"]
-    # Ollama lists "name" as "name:latest" (a ":" before a "/" is a port, not a tag)
-    listed = model if ":" in model.rsplit("/")[-1] else f"{model}:latest"
+    listed = _listed_name(model)
     client = Client(host=profile["host"], timeout=llm_cfg["timeout_s"])
     with _provider_errors(llm_cfg, profile):
         client.generate(model=model, keep_alive=0)

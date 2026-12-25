@@ -12,13 +12,14 @@ from dataclasses import dataclass, field
 from pydantic import ValidationError
 
 from llm.errors import AnalysisError, ProviderError
-from llm.ollama_adapter import chat_ollama, list_models_ollama, unload_model_ollama
+from llm.ollama_adapter import (chat_ollama, list_models_ollama, model_identity_ollama,
+                                unload_model_ollama)
 from llm.openai_adapter import chat_openai_compatible, list_models_openai_compatible
 from llm.prompt import build_messages
 from llm.schema import AnalysisResult, LLMReply
 
 __all__ = ["ADAPTERS", "Analysis", "AnalysisError", "ProviderError", "analyze",
-           "check_coherence", "list_models", "unload_model"]
+           "check_coherence", "list_models", "model_identity", "unload_model"]
 
 # adapter name (the profile's "adapter" key, D-53) -> function that sends the chat
 ADAPTERS = {
@@ -33,6 +34,10 @@ MODEL_LISTS = {
 UNLOADERS = {
     "ollama": unload_model_ollama,
 }
+# only a server that says which version and which copy of the model it runs (D-85)
+IDENTITIES = {
+    "ollama": model_identity_ollama,
+}
 SLEEP = time.sleep                     # tests replace it, to not really wait
 
 
@@ -45,6 +50,14 @@ def _adapter_name(config: dict) -> str:
 def list_models(config: dict) -> list[str]:
     """Models offered by the current provider (--list-models)."""
     return MODEL_LISTS[_adapter_name(config)](config)
+
+
+def model_identity(config: dict) -> dict[str, str]:
+    """What exactly answers, beyond the name of the model (D-85): "ollama_version" and
+    "model_digest", each one "unknown" if the provider does not say it."""
+    ask = IDENTITIES.get(_adapter_name(config))
+    said = ask(config) if ask else {}
+    return {key: said.get(key) or "unknown" for key in ("ollama_version", "model_digest")}
 
 
 def unload_model(config: dict) -> bool:

@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core.anchor import Anchor
-from llm.analyze import Analysis, AnalysisError
+from llm.analyze import Analysis, AnalysisError, model_identity
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 RUNS_DIR = REPO_DIR / "runs"
@@ -86,6 +86,7 @@ class RunLogger:
             self.path = runs_dir / f"{started:%Y-%m-%d_%H%M%S}_{label}_{n}.jsonl"   # never append to it
             n += 1
         self.start_state: str | None = None          # known after the first call
+        self.identities: dict[str, dict] = {}        # per provider profile (D-85)
         # Same for every record of this run: computed once.
         self.header = {
             "run": self.path.stem,
@@ -95,6 +96,18 @@ class RunLogger:
             "prompt_hash": prompt_fingerprint(),
             "config": config,          # contains no secrets by design (D-21)
         }
+
+    def identity(self, answered: bool) -> dict[str, str]:
+        """Version of Ollama and digest of the model in use (D-85). Asked only after an
+        answer (the server is there, and does not keep the user waiting), and again only
+        if it could not say; per profile, because Settings can change it during a run."""
+        config = self.header["config"]
+        name = config["llm"]["provider"]
+        key = json.dumps([name, config["llm"].get(name)], sort_keys=True, default=str)
+        known = self.identities.get(key, {"ollama_version": "unknown", "model_digest": "unknown"})
+        if answered and "unknown" in known.values():
+            known = self.identities[key] = model_identity(config)
+        return known
 
     def log(self, context: str, target: str, analysis: Analysis | None = None,
             anchors: list[Anchor] | None = None, error: AnalysisError | None = None,
@@ -107,6 +120,7 @@ class RunLogger:
             # which model answered: explicit, because it can change during a run (D-55)
             "provider": self.header["config"]["llm"]["provider"],
             "model": self.header["config"]["llm"][self.header["config"]["llm"]["provider"]].get("model"),
+            **self.identity(answered=bool(source and source.replies)),
             "case": case,
             "input": {"context": context, "target": target},
             "attempts": [dataclasses.asdict(r) for r in (source.replies if source else [])],
