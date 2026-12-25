@@ -167,6 +167,39 @@ def test_a_provider_that_cannot_unload_is_said_once(setup, monkeypatch, capsys):
     assert capsys.readouterr().out.count("cannot remove the model from memory") == 1
 
 
+@pytest.mark.parametrize("unload, load_s, warned", [
+    (True, 0.0, True), (True, 6.87, False), (False, 0.0, False)])
+def test_a_run_that_did_not_start_cold_is_said(setup, monkeypatch, capsys, unload, load_s,
+                                               warned):
+    """The unload was asked for, but the first call did not load the model."""
+    tmp_path, calls = setup
+    original = experiment.analyze
+
+    def fake(config, context, target):
+        analysis = original(config, context, target)
+        analysis.replies[0].metrics["load_s"] = load_s
+        return analysis
+    monkeypatch.setattr(experiment, "analyze", fake)
+    monkeypatch.setattr(experiment, "unload_model", lambda config: unload)
+    assert run(tmp_path) == 0
+    assert ("found the model already in memory" in capsys.readouterr().out) is warned
+
+
+def test_warm_runs_after_a_cold_one_are_flagged(setup, monkeypatch, capsys):
+    """--no-unload after `ollama stop`: the first run is cold, the second is not."""
+    tmp_path, calls = setup
+    original = experiment.analyze
+
+    def fake(config, context, target):
+        analysis = original(config, context, target)
+        analysis.replies[0].metrics["load_s"] = 6.87 if len(calls) == 1 else 0.0
+        return analysis
+    monkeypatch.setattr(experiment, "analyze", fake)
+    assert run(tmp_path, "--repeat", "2", "--no-unload") == 0
+    out = capsys.readouterr().out
+    assert out.count("mixed-start (warm)") == 1 and "Warning" not in out
+
+
 @pytest.mark.parametrize("fails_at, logs", [(1, 0), (2, 1)])
 def test_a_run_that_cannot_start_cold_is_not_made(setup, monkeypatch, capsys, fails_at, logs):
     tmp_path, calls = setup

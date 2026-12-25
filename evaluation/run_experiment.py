@@ -35,7 +35,7 @@ from core.anchor import anchor_suggestions
 from core.chunking import chunk_document
 from core.document import Document
 from core.options import OptionError, resolve_format, resolve_language
-from evaluation.compare import dirty_kind, format_table, summarize
+from evaluation.compare import compare_runs, dirty_kind, format_table
 from evaluation.runlog import RunLogger, git_changes
 from llm.analyze import AnalysisError, ProviderError, analyze, unload_model
 from llm.config import load_config
@@ -155,10 +155,11 @@ def main(argv=None) -> int:
           f"{args.repeat} run(s)")
 
     text = args.file.read_text(encoding="utf-8")
-    paths, stopped = [], False
+    paths, stopped, unloaded = [], False, False
     for number in range(1, args.repeat + 1):
         try:
-            if args.unload and not unload_model(config) and number == 1:
+            unloaded = args.unload and unload_model(config)
+            if args.unload and not unloaded and number == 1:
                 print("  this provider cannot remove the model from memory: "
                       "the runs start as they are")
         except ProviderError as error:              # not cold: not the run asked for
@@ -174,11 +175,15 @@ def main(argv=None) -> int:
 
     if not paths:
         return 1
-    rows = [summarize(path) for path in paths]
+    rows = compare_runs(paths)
     print()
     print(format_table(rows))
     distinct = {r["answers"] for r in rows if r["answers"]}
     print(f"distinct answer fingerprints: {len(distinct)} over {len(rows)} run(s)")
+    for row in rows:
+        if unloaded and row["start"] == "warm":
+            print(f"Warning: {row['run']} found the model already in memory although it had "
+                  "been removed: was another program using it?")
     return 1 if stopped else 0
 
 

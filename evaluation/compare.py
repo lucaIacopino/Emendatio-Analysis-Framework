@@ -18,15 +18,18 @@ that say when a row must not be compared with the others as it is:
   dirty (other) uncommitted changes only to other files (tests, docs, files waiting
                 to be moved): the results are those of the commit
   dirty (unknown) an older run log, without the list of changed files
-  cold-start    the first call of the run had to load the model (load_s of its
-                first attempt >= 1 s): a model just loaded can answer differently
-                from one already in memory, even at temperature 0 -- D-81
-  cold-start (unknown) the provider does not say how long the model took to load
-                (every OpenAI-compatible service), or the first call has no answer
+  mixed-start (warm)  the run started with the model already in memory, while others
+                in this table started cold: even at temperature 0 the answers can
+                differ for this reason only -- D-81
   no-gold       no gold file for this run's sample: no metrics
   unreadable    the run log could not be read
 
 A row without flags is a clean, complete run of one model on the original text.
+
+The column "start" is the state of the model when the run started (D-81): cold (just
+loaded, as every experiment starts: D-80), warm (already in memory) or unknown (the
+provider does not say it: every OpenAI-compatible service). An unknown state is
+shown but is not a flag: nothing says that it is different from the others.
 """
 
 import argparse
@@ -40,18 +43,15 @@ from core.chunking import chunk_document
 from core.document import Document
 from evaluation.gold import GoldError, load_gold
 from evaluation.metrics import evaluate, gold_for_run, read_run
+from evaluation.runlog import start_state
 
 # Paths whose changes can change the results of a run (D-60).
 RESULT_PATHS = ("core/", "llm/", "ui/", "evaluation/", "prompts/", "config/", "scripts/",
                 "samples/", "main.py", "requirements.txt")
 
-# A first call that loads the model for at least this long is a cold start (D-81).
-# Measured with qwen3.5:9b: 6.9 to 13.4 s when it is loaded, 0.00 s when it is not.
-COLD_START_S = 1.0
-
-COLUMNS = ["run", "model", "lang", "chunks_cfg", "prompt", "answers", "analyzed", "corrected",
-           "detected", "precision", "recall", "f05", "over", "no_change", "leakage", "unanchored",
-           "time_s", "tokens_in", "tokens_out", "attempts", "flags"]
+COLUMNS = ["run", "model", "lang", "chunks_cfg", "prompt", "start", "answers", "analyzed",
+           "corrected", "detected", "precision", "recall", "f05", "over", "no_change",
+           "leakage", "unanchored", "time_s", "tokens_in", "tokens_out", "attempts", "flags"]
 
 
 def _model(record: dict) -> str:
@@ -82,16 +82,6 @@ def dirty_kind(records: list[dict]) -> str:
            for line in changes):
         return "code"
     return "other"
-
-
-def cold_start(records: list[dict]) -> str:
-    """'cold' if the first call of the run loaded the model, 'warm' if the model was
-    already in memory, 'unknown' if the log does not say it (D-81)."""
-    attempts = records[0].get("attempts") or [{}]
-    load_s = (attempts[0].get("metrics") or {}).get("load_s")
-    if load_s is None:
-        return "unknown"
-    return "cold" if load_s >= COLD_START_S else "warm"
 
 
 def answers_fingerprint(records: list[dict], chunk_ids: dict[str, int]) -> str:
@@ -134,9 +124,7 @@ def summarize(path: Path) -> dict:
     kind = dirty_kind(records)
     if kind:
         flags.append(f"dirty ({kind})")
-    start = cold_start(records)
-    if start != "warm":
-        flags.append("cold-start" if start == "cold" else "cold-start (unknown)")
+    row["start"] = first.get("start_state") or start_state(first)    # older logs: from load_s
 
     try:
         gold = load_gold(gold_for_run(path))
@@ -181,6 +169,21 @@ def summarize(path: Path) -> dict:
     return row
 
 
+def compare_runs(paths: list[Path], clean_only: bool = False) -> list[dict]:
+    """The rows of the table, with the flags that depend on the other rows.
+    clean_only: only runs without flags, compared only with each other."""
+    rows = [summarize(path) for path in paths]
+    if clean_only:
+        rows = [r for r in rows if not r["flags"]]
+    if any(r["start"] == "cold" for r in rows):
+        for row in rows:
+            if row["start"] == "warm":
+                row["flags"] = ", ".join(filter(None, [row["flags"], "mixed-start (warm)"]))
+    if clean_only:
+        rows = [r for r in rows if not r["flags"]]
+    return rows
+
+
 def format_table(rows: list[dict]) -> str:
     shown = [c for c in COLUMNS if c != "flags"]
     widths = {c: max(len(c), *(len(str(r[c])) for r in rows)) for c in shown}
@@ -201,9 +204,7 @@ def main() -> int:
     parser.add_argument("--csv", type=Path, help="also write the table as CSV")
     parser.add_argument("--clean-only", action="store_true", help="only runs without flags")
     args = parser.parse_args()
-    rows = [summarize(path) for path in sorted(args.runs)]
-    if args.clean_only:
-        rows = [r for r in rows if not r["flags"]]
+    rows = compare_runs(sorted(args.runs), args.clean_only)
     if not rows:
         print("No runs to show.")
         return 1

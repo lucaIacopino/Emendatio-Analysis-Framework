@@ -3,7 +3,7 @@
 import json
 
 from core.anchor import anchor_suggestions
-from evaluation.runlog import RunLogger
+from evaluation.runlog import RunLogger, start_state
 from llm.analyze import Analysis, AnalysisError, ProviderError
 from llm.config import load_config
 from llm.schema import AnalysisResult, LLMReply, Suggestion
@@ -41,6 +41,36 @@ def test_success_record_has_everything(tmp_path):
     assert record["anchors"] == [{"suggestion": 0, "outcome": "exact",
                                   "start": 4, "end": 17, "score": 1.0}]
     assert record["error"] is None
+
+
+def test_state_of_the_model_at_the_start():
+    """D-81: from the loading time of the first call, never guessed."""
+    def state(*metrics):
+        return start_state({"attempts": [{"metrics": m} for m in metrics]})
+    assert state({"load_s": 1.0}) == "cold" and state({"load_s": 0.99}) == "warm"
+    assert state({"load_s": 0}) == "warm"                       # 0 is a value
+    assert state({"load_s": None}) == "unknown" and state(None) == "unknown"
+    assert state({"total_s": 20.0}) == "unknown"                # slow: not a proof
+    assert state({"load_s": 13.21}, {"load_s": 0.0}) == "cold"  # first try, then a retry
+    assert state() == "unknown" and start_state({}) == "unknown"     # failed: no answer
+
+
+def test_every_record_says_how_the_run_started(tmp_path):
+    def log(name, *loads):
+        logger = RunLogger(CONFIG, label=name, runs_dir=tmp_path)
+        for load_s in loads:
+            analysis = make_analysis()
+            analysis.replies[0].metrics["load_s"] = load_s
+            logger.log("", TARGET, analysis=analysis)
+        return [r["start_state"] for r in read_records(logger.path)]
+    assert log("cold", 6.87, 0.0, 0.0) == ["cold"] * 3          # the first call decides
+    assert log("warm", 0.0, 6.87) == ["warm"] * 2               # loaded again later
+    logger = RunLogger(CONFIG, label="failed", runs_dir=tmp_path)
+    logger.log("", TARGET, error=ProviderError("no answer", "timeout"))
+    analysis = make_analysis()
+    analysis.replies[0].metrics["load_s"] = 6.87
+    logger.log("", TARGET, analysis=analysis)
+    assert [r["start_state"] for r in read_records(logger.path)] == ["unknown"] * 2
 
 
 def test_failure_record_keeps_attempts(tmp_path):

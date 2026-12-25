@@ -3,10 +3,11 @@
 Every flag has a run that must raise it, and the clean run must raise none
 (a flag shown by mistake would be as misleading as a missing one)."""
 
+import csv
 import json
 import shutil
 
-from evaluation.compare import cold_start, dirty_kind, format_table, summarize
+from evaluation.compare import compare_runs, dirty_kind, format_table, main, summarize
 from tests.test_metrics import CHUNKS, chunk_of, sug, write_run
 
 
@@ -94,33 +95,71 @@ def test_dirty_kinds():
     assert dirty_kind([{"git_commit": "a"}]) == ""
 
 
-def test_cold_start(tmp_path):
-    """D-81: the first call of the run loaded the model (6.87 s: a measured value)."""
+def run_started(tmp_path, load_s, number, **changes):
+    """A clean run whose first call took `load_s` to load the model (None: not said)."""
     records = clean_records(tmp_path)
-    records[0]["attempts"][0]["metrics"]["load_s"] = 6.87
-    assert summarize(save(tmp_path, records))["flags"] == "cold-start"
-    records[0]["attempts"][0]["metrics"]["load_s"] = 0.0
-    records[1]["attempts"][0]["metrics"]["load_s"] = 6.87       # not the first call
-    assert summarize(save(tmp_path, records))["flags"] == ""
-
-
-def test_cold_start_is_not_guessed(tmp_path):
-    """The generic adapter reports tokens and total time only (D-53)."""
-    records = clean_records(tmp_path)
+    if load_s is None:
+        for r in records:                           # the generic adapter (D-53)
+            del r["attempts"][0]["metrics"]["load_s"]
+    else:
+        records[0]["attempts"][0]["metrics"]["load_s"] = load_s
     for r in records:
-        del r["attempts"][0]["metrics"]["load_s"]
-        r["attempts"][0]["metrics"]["total_s"] = 20.0           # slow: not a proof
-    assert summarize(save(tmp_path, records))["flags"] == "cold-start (unknown)"
+        del r["start_state"]                        # logs written before D-81
+        r.update(changes)
+    return save(tmp_path, records, f"2026-12-14_12000{number}_long_sample.jsonl")
 
 
-def test_cold_start_threshold_and_missing_values():
-    def start(*metrics):
-        return cold_start([{"attempts": [{"metrics": m} for m in metrics]}])
-    assert start({"load_s": 1.0}) == "cold" and start({"load_s": 0.99}) == "warm"
-    assert start({"load_s": 0}) == "warm"                       # 0 is a value
-    assert start({"load_s": None}) == "unknown" and start(None) == "unknown"
-    assert start({"load_s": 13.21}, {"load_s": 0.0}) == "cold"  # first try, then a retry
-    assert start() == "unknown" and cold_start([{}]) == "unknown"    # failed: no answer
+def shown(rows):
+    return [(r["start"], r["flags"]) for r in rows]
+
+
+def test_the_state_at_the_start_is_shown_and_is_not_a_defect(tmp_path):
+    cold = [run_started(tmp_path, 6.87, n) for n in (1, 2)]         # a measured value
+    warm = [run_started(tmp_path, 0.009, n) for n in (3, 4)]        # the longest one, warm
+    unknown = [run_started(tmp_path, None, n) for n in (5, 6)]
+    for paths, state in ((cold, "cold"), (warm, "warm"), (unknown, "unknown")):
+        assert shown(compare_runs(paths)) == [(state, "")] * 2      # all alike: no flag
+
+
+def test_runs_that_started_in_different_states(tmp_path):
+    """D-81: the ones to put aside are those that are not cold, like the experiments."""
+    paths = [run_started(tmp_path, 0.0, 1), run_started(tmp_path, 7.0, 2),
+             run_started(tmp_path, None, 3)]
+    assert shown(compare_runs(paths)) == [
+        ("warm", "mixed-start (warm)"), ("cold", ""), ("unknown", "")]
+    assert "2 clean" in format_table(compare_runs(paths))
+    assert shown(compare_runs(paths[::2])) == [("warm", ""), ("unknown", "")]
+
+
+def test_clean_only_compares_the_runs_that_stay(tmp_path):
+    dirty = {"git_changes": [" M llm/analyze.py"]}
+    warm, cold = run_started(tmp_path, 0.0, 1), run_started(tmp_path, 7.0, 2)
+    dirty_cold = run_started(tmp_path, 7.0, 3, **dirty)
+    assert shown(compare_runs([warm, dirty_cold], clean_only=True)) == [("warm", "")]
+    assert shown(compare_runs([warm, cold, dirty_cold], clean_only=True)) == [("cold", "")]
+    dirty_warm = run_started(tmp_path, 0.0, 4, **dirty)
+    assert shown(compare_runs([dirty_warm, cold])) == [
+        ("warm", "dirty (code), mixed-start (warm)"), ("cold", "")]
+
+
+def test_the_command(tmp_path, monkeypatch, capsys):
+    warm, cold = run_started(tmp_path, 0.0, 1), run_started(tmp_path, 7.0, 2)
+    table = tmp_path / "table.csv"
+
+    def compare(*options):
+        monkeypatch.setattr("sys.argv", ["compare", str(cold), str(warm), "--csv", str(table),
+                                         *options])
+        assert main() == 0
+        with table.open(encoding="utf-8") as f:
+            return [(r["run"], r["start"], r["flags"]) for r in csv.DictReader(f)]
+    assert compare() == [(warm.stem, "warm", "mixed-start (warm)"), (cold.stem, "cold", "")]
+    assert compare("--clean-only") == [(cold.stem, "cold", "")]
+    assert "1 runs, 1 clean" in capsys.readouterr().out
+
+
+def test_the_state_written_in_the_log_comes_first(tmp_path):
+    path = run_started(tmp_path, 0.0, 1, start_state="unknown")
+    assert summarize(path)["start"] == "unknown"
 
 
 def test_answers_fingerprint(tmp_path):
@@ -142,6 +181,7 @@ def test_answers_fingerprint(tmp_path):
 def test_no_gold_and_unreadable(tmp_path):
     row = summarize(save(tmp_path, clean_records(tmp_path), "2026-12-14_120000_smoke.jsonl"))
     assert row["flags"].startswith("no-gold")          # clean records: no other flag
+    assert row["start"] == "warm"                      # known without the gold too
     broken = tmp_path / "2026-12-14_120002_long_sample.jsonl"
     broken.write_text("{not json\n", encoding="utf-8")
     assert summarize(broken)["flags"].startswith("unreadable")

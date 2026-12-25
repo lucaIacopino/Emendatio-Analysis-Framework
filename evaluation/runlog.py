@@ -19,6 +19,9 @@ from llm.analyze import Analysis, AnalysisError
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 RUNS_DIR = REPO_DIR / "runs"
+# A first call that loads the model for at least this long is a cold start (D-81).
+# Measured with qwen3.5:9b: more than 6 s when it is loaded, less than 0.01 s when it is not.
+COLD_START_S = 1.0
 PROMPT_FILES = ["system.txt", "user.txt", "formats.toml"]
 
 
@@ -60,6 +63,17 @@ def anchor_record(index: int, anchor: Anchor) -> dict:
             "start": anchor.start, "end": anchor.end, "score": round(anchor.score, 4)}
 
 
+def start_state(record: dict) -> str:
+    """State of the model when a run started, from its first record: "cold" (the first
+    call had to load it), "warm" (it was already in memory) or "unknown" (the provider
+    does not say how long the loading took, or the call had no answer): D-81."""
+    attempts = record.get("attempts") or [{}]
+    load_s = (attempts[0].get("metrics") or {}).get("load_s")
+    if load_s is None:
+        return "unknown"
+    return "cold" if load_s >= COLD_START_S else "warm"
+
+
 class RunLogger:
     """Appends one record per analyzed chunk to runs/<timestamp>_<label>.jsonl."""
 
@@ -71,6 +85,7 @@ class RunLogger:
         while self.path.exists():        # another run started in the same second:
             self.path = runs_dir / f"{started:%Y-%m-%d_%H%M%S}_{label}_{n}.jsonl"   # never append to it
             n += 1
+        self.start_state: str | None = None          # known after the first call
         # Same for every record of this run: computed once.
         self.header = {
             "run": self.path.stem,
@@ -103,5 +118,8 @@ class RunLogger:
             # the ProviderError kind ("unreachable", "model_missing", "timeout", "other")
             "error_kind": getattr(error, "kind", "no_usable_answer") if error else None,
         }
+        if self.start_state is None:
+            self.start_state = start_state(record)
+        record["start_state"] = self.start_state
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
