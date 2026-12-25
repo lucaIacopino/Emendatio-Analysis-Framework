@@ -105,6 +105,11 @@ def _blocks(source: str) -> list[tuple[Kind, int, int]]:
     return trimmed
 
 
+def code_spans(source: str) -> list[tuple[int, int]]:
+    """(start, end) of every fenced code block, the same ones chunking leaves out."""
+    return [(start, end) for kind, start, end in _blocks(source) if kind == "code"]
+
+
 def _is_abbreviation(text: str, dot_index: int) -> bool:
     """True if the dot at dot_index ends a known abbreviation (e.g. 'Fig.')."""
     before = text[max(0, dot_index - 7):dot_index + 1].lower()
