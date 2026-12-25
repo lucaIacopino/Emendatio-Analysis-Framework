@@ -269,5 +269,6 @@ def _build(document: Document, source: str, chunks: list[tuple[Chunk, ChunkItem 
     for item in new.chunks:                                 # the text before it changed (D-13)
         if item.context_used is not None and item.context_used != new.context_for(item.chunk.id):
             item.stale = True
-    new.continue_from(document)
+    new.continue_from(document, [entry for entry in document._undo
+                                 if entry.suggestion_id in new.suggestions])
     return new

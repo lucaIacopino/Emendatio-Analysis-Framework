@@ -189,6 +189,50 @@ def test_reanalysis_keeps_decisions_of_identical_suggestions():
     assert doc.stale_chunks() == []                 # ...so the next chunk is not stale
 
 
+def test_reanalysis_recognises_the_same_change_with_another_quote():
+    """P2 = "Our experiments was repeated twice on every dataset we had available." """
+    doc = make_document()
+    a, b, c = analyze(doc, 1, [sug("experiments was", "experiments were"),
+                               sug("every dataset", "every datasets"), sug("we had", "we have")])
+    doc.accept(a)
+    doc.edit(b, "all datasets")
+    doc.revert(b)
+    text = doc.chunk_text(1)
+    ids = analyze(doc, 1, [sug("Our experiments was repeated", "Our experiments were repeated"),
+                           sug("dataset", "datasets"), sug("we had", "we did")])
+    assert ids[:2] == [a, b] and ids[2] != c                    # another change: a new one
+    assert [doc.suggestions[i].state for i in ids] == ["accepted", "pending", "pending"]
+    assert doc.chunk_text(1) == text
+    assert doc.undo() == b                                      # the text written by the user
+    assert "twice on all datasets we had" in doc.chunk_text(1)  # still replaces its own quote
+    assert doc.undo() == b and doc.undo() == a
+    assert doc.chunk_text(1) == P2
+
+
+def test_reanalysis_with_the_same_change_twice():
+    """One applied, its copy ignored: neither decision may take the place of the other."""
+    doc = make_document()
+    a, b = analyze(doc, 1, [sug("was", "were"), sug("experiments was", "experiments were")])
+    doc.reject(a)
+    doc.accept(b)
+    ids = analyze(doc, 1, [sug("was", "were"), sug("experiments was", "experiments were")])
+    assert sorted(doc.suggestions[i].state for i in ids) == ["accepted", "rejected"]
+    assert "experiments were" in doc.chunk_text(1)
+    [left] = analyze(doc, 1, [sug("was", "were")])      # proposed once: the applied one stays
+    assert doc.suggestions[left].state == "accepted"
+
+
+def test_undo_skips_a_suggestion_that_no_longer_exists():
+    doc = make_document()
+    [a] = analyze(doc, 0, [sug("results shows", "results show")])
+    [b] = analyze(doc, 1, [sug("twice", "two times")])
+    doc.accept(a)
+    doc.accept(b)
+    analyze(doc, 1, [])
+    assert doc.can_undo and doc.undo() == a
+    assert not doc.can_undo and doc.undo() is None
+
+
 def test_reanalysis_reports_applied_suggestions_that_disappeared():
     doc = make_document()
     [a] = analyze(doc, 1, [sug("experiments was", "experiments were")])

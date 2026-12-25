@@ -18,7 +18,7 @@ Main ideas:
   (D-38).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -151,14 +151,14 @@ class Document:
                        for c in chunks]
         self.suggestions: dict[int, SuggestionItem] = {}
         self._next_id = 0
-        self._undo: list[_UndoEntry] = []
+        # decisions, and edits made in the external editor (core/external_edit.py)
+        self._undo: list = []
 
-    def continue_from(self, previous: "Document") -> None:
-        """Go on from `previous` after an external edit: new ids do not repeat old
-        ones, and the decisions on the suggestions still here can be undone."""
+    def continue_from(self, previous: "Document", undo: list) -> None:
+        """Go on from `previous` after an external edit (or after undoing one): new
+        ids do not repeat old ones, and `undo` is what can still be undone."""
         self._next_id = previous._next_id
-        self._undo = [entry for entry in previous._undo
-                      if entry.suggestion_id in self.suggestions]
+        self._undo = undo
 
     # --- analysis results ------------------------------------------------
     def set_analyzing(self, chunk_id: int) -> None:
@@ -172,41 +172,40 @@ class Document:
                      anchors: list[Anchor], context_used: str) -> list[Suggestion]:
         """Store the analysis of a chunk, replacing any previous one (re-analysis).
 
-        Decisions are kept for suggestions that come back identical (same
-        original, replacement and position): only what really changed needs a
-        new decision (D-38). Returns the suggestions that were applied
-        (accepted/edited) before and are no longer proposed, so that the UI
-        can tell the user that the text of the chunk changed.
+        A suggestion that comes back identical (same place, same change: see
+        `_key`) is the same suggestion: it keeps its id and its decision, so only
+        what really changed needs a new one (D-38). Returns the suggestions
+        that were applied (accepted/edited) before and are no longer proposed,
+        so that the UI can tell the user that the text of the chunk changed.
         """
         item = self.chunks[chunk_id]
         text_before = self.chunk_text(chunk_id)
 
-        previous = {}                                       # key -> decided suggestion
+        previous: dict[tuple, list[SuggestionItem]] = {}    # key -> same change, applied first
         for sid in item.suggestion_ids:
             old = self.suggestions.pop(sid)
-            if old.state in ("accepted", "rejected", "edited"):
-                previous[self._key(old.suggestion, old.anchor)] = old
+            same = previous.setdefault(self._key(old.suggestion, old.anchor), [])
+            same.insert(0 if old.state in APPLIED else len(same), old)
 
         item.suggestion_ids = []
         for suggestion, anchor in zip(result.suggestions, anchors):
-            sid, self._next_id = self._next_id, self._next_id + 1
-            new = SuggestionItem(sid, chunk_id, suggestion, anchor,
-                                 "pending" if anchor.start is not None else "unanchored")
-            remembered = previous.pop(self._key(suggestion, anchor), None)
-            if remembered is not None and new.state == "pending":
-                new.state, new.edited_text = remembered.state, remembered.edited_text
-                new.pinned = remembered.pinned
-            self.suggestions[sid] = new
-            item.suggestion_ids.append(sid)
+            same = previous.get(self._key(suggestion, anchor))
+            if same:
+                new = self._same_again(same.pop(0), suggestion, anchor)
+            else:
+                new = SuggestionItem(self._next_id, chunk_id, suggestion, anchor,
+                                     "pending" if anchor.start is not None else "unanchored")
+                self._next_id += 1
+            self.suggestions[new.id] = new
+            item.suggestion_ids.append(new.id)
 
         # The author has already seen these corrections in the text of the editor: a
         # new analysis must not take them away (D-77).
-        for key, old in list(previous.items()):
-            if old.pinned and old.state in APPLIED:
-                del previous[key]
+        applied = [old for same in previous.values() for old in same if old.state in APPLIED]
+        for old in applied:
+            if old.pinned:
                 self.suggestions[old.id] = old
                 item.suggestion_ids.append(old.id)
-        self._undo = [u for u in self._undo if u.suggestion_id in self.suggestions]
 
         # Stale again if the context changed while the model was working (the user
         # decided something in the previous chunk during the call): the result is
@@ -215,12 +214,31 @@ class Document:
         item.stale = context_used != self.context_for(chunk_id)
         self.refresh_state(chunk_id)
         self._after_text_change(chunk_id, text_before)
-        return [old.suggestion for old in previous.values() if old.state in APPLIED]
+        return [old.suggestion for old in applied if not old.pinned]
 
     @staticmethod
     def _key(suggestion: Suggestion, anchor: Anchor) -> tuple:
-        """Identity of a suggestion across analyses of the same chunk."""
-        return (suggestion.original, suggestion.replacement, anchor.start)
+        """Identity of a suggestion across analyses of the same chunk: the words it
+        really changes (D-37) and how. The model may quote more or fewer words
+        around them, especially if those words were changed in the editor."""
+        if anchor.start is None:
+            return suggestion.original, suggestion.replacement
+        if anchor.outcome == "fuzzy":
+            return anchor.start, anchor.end, suggestion.replacement
+        edit = effective_edit(anchor.start, suggestion.original, suggestion.replacement)
+        return edit.start, edit.end, edit.text
+
+    @staticmethod
+    def _same_again(old: SuggestionItem, suggestion: Suggestion,
+                    anchor: Anchor) -> SuggestionItem:
+        """`old`, proposed again: same id and decision, new explanation. If the quote is
+        different the old one stays, because `edited_text`, also in the undo stack,
+        is the new text of *that* quote."""
+        if (suggestion.original, anchor.start) != (old.suggestion.original, old.anchor.start):
+            suggestion = suggestion.model_copy(update={
+                "original": old.suggestion.original, "replacement": old.suggestion.replacement})
+            anchor = old.anchor
+        return replace(old, suggestion=suggestion, anchor=anchor)
 
     # --- user decisions --------------------------------------------------
     def accept(self, sid: int) -> None:
@@ -239,11 +257,27 @@ class Document:
             raise DocumentError(f"suggestion {sid} has no decision to revert")
         self._decide(sid, "pending")
 
+    @property
+    def next_undo(self):
+        """What `u` would undo: a decision, an external edit, or None.
+
+        A decision on a suggestion that a new analysis no longer proposes has
+        nothing to undo now, but it may have again once an edit is undone: so
+        it is skipped, not forgotten."""
+        return next((entry for entry in reversed(self._undo)
+                     if not isinstance(entry, _UndoEntry)
+                     or entry.suggestion_id in self.suggestions), None)
+
     def undo(self) -> int | None:
-        """Undo the last decision; return the suggestion id, or None if nothing to undo."""
-        if not self._undo:
+        """Undo the last decision; return the suggestion id, or None if nothing to undo.
+        An external edit is undone by core.external_edit.undo_external_edit."""
+        entry = self.next_undo
+        if entry is None:
             return None
-        entry = self._undo.pop()
+        if not isinstance(entry, _UndoEntry):
+            raise DocumentError("the last action is an edit made in the external editor")
+        while self._undo.pop() is not entry:                # the skipped ones
+            pass
         self._set(entry.suggestion_id, entry.state, entry.edited_text)
         return entry.suggestion_id
 
@@ -321,7 +355,7 @@ class Document:
 
     @property
     def can_undo(self) -> bool:
-        return bool(self._undo)
+        return self.next_undo is not None
 
     def blocked_by(self, sid: int) -> list[int]:
         """For a pending suggestion: the applied suggestions that block it."""
