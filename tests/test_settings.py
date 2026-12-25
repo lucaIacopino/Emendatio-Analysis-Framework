@@ -152,6 +152,12 @@ def test_view_keys_are_kept_with_the_other_settings(xdg):
     assert main.choose_view(config) == (False, "list", "auto")       # used at the next start
 
 
+def test_the_tree_is_the_default_summary(xdg):
+    """Chosen by Luca (D-75); the list stays available."""
+    config = main.load_config("config/default.toml")
+    assert config["ui"]["summary"] == "tree" and main.choose_view(config)[1] == "tree"
+
+
 def test_wrong_view_values_give_the_defaults(xdg):
     assert view_options({"summary": "circle", "line_numbers": "maybe"}) == (True, "tree")
     assert view_options({}) == (True, "tree")
