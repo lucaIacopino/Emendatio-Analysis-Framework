@@ -36,6 +36,10 @@ provider does not say it: every OpenAI-compatible service). An unknown state is
 shown but is not a flag: nothing says that it is different from the others.
 The columns "ollama" (version) and "digest" (the ID of `ollama list`) work in the
 same way: unknown for the other providers and for the run logs older than D-85.
+
+Times (D-86): "time_s" is the whole time reported by the provider; "load_s" the part
+spent to load the model in the first call; "net_s" = time_s - load_s, the one to use
+to compare the speed of runs. Both are empty if the provider does not say load_s.
 """
 
 import argparse
@@ -49,16 +53,16 @@ from core.chunking import chunk_document
 from core.document import Document
 from evaluation.gold import GoldError, load_gold
 from evaluation.metrics import evaluate, gold_for_run, read_run
-from evaluation.runlog import start_state
+from evaluation.runlog import first_load_s, start_state
 
 # Paths whose changes can change the results of a run (D-60).
 RESULT_PATHS = ("core/", "llm/", "ui/", "evaluation/", "prompts/", "config/", "scripts/",
                 "samples/", "main.py", "requirements.txt")
 
 COLUMNS = ["run", "model", "ollama", "digest", "lang", "chunks_cfg", "prompt", "start",
-           "answers", "analyzed",
-           "corrected", "detected", "precision", "recall", "f05", "over", "no_change",
-           "leakage", "unanchored", "time_s", "tokens_in", "tokens_out", "attempts", "flags"]
+           "answers", "analyzed", "corrected", "detected", "precision", "recall", "f05",
+           "over", "no_change", "leakage", "unanchored", "time_s", "load_s", "net_s",
+           "tokens_in", "tokens_out", "attempts", "flags"]
 
 
 SEVERAL = " + "              # between the values of a run that has more than one
@@ -146,6 +150,8 @@ def summarize(path: Path) -> dict:
     kind = dirty_kind(records)
     if kind:
         flags.append(f"dirty ({kind})")
+    load_s = first_load_s(first)
+    row["load_s"] = "" if load_s is None else round(load_s, 2)
     row["start"] = first.get("start_state") or start_state(first)    # older logs: from load_s
 
     try:
@@ -187,6 +193,12 @@ def summarize(path: Path) -> dict:
         "time_s": report.timing["total_s"], "tokens_in": report.timing["prompt_tokens"],
         "tokens_out": report.timing["output_tokens"], "attempts": report.timing["attempts"],
     })
+    # a chunk analyzed again (in the app) counts with its last answer only: if it is the
+    # first one, its loading time is not in time_s and cannot be taken away from it
+    first_chunk = first["input"]["target"]
+    if row["load_s"] != "" and first_chunk in by_text and \
+            sum(r["input"]["target"] == first_chunk for r in records) == 1:
+        row["net_s"] = round(row["time_s"] - row["load_s"], 2)
     row["flags"] = ", ".join(flags)
     return row
 

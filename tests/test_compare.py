@@ -142,6 +142,45 @@ def test_clean_only_compares_the_runs_that_stay(tmp_path):
         ("warm", "dirty (code), mixed-start (warm)"), ("cold", "")]
 
 
+def test_times_with_and_without_the_loading(tmp_path):
+    """D-86. In the helper every chunk takes 2 s: 24 s, loading included."""
+    def times(path):
+        row = summarize(path)
+        return row["time_s"], row["load_s"], row["net_s"]
+    assert times(run_started(tmp_path, 6.874, 1)) == (24.0, 6.87, 17.13)
+    assert times(run_started(tmp_path, 0.009, 2)) == (24.0, 0.01, 23.99)
+    assert times(run_started(tmp_path, 0, 3)) == (24.0, 0, 24.0)             # 0 is a value
+    assert times(run_started(tmp_path, None, 4)) == (24.0, "", "")           # not invented
+
+
+def test_only_a_loading_time_that_is_in_the_total_is_taken_away(tmp_path):
+    first = CHUNKS[0].id
+    def row_of(change=None, **kwargs):
+        records = clean_records(tmp_path, **kwargs)
+        records[0]["attempts"] = json.loads(json.dumps(records[0]["attempts"]))
+        if records[0]["attempts"]:
+            records[0]["attempts"][0]["metrics"]["load_s"] = 1.5
+        if change:
+            records[0]["input"]["target"] = change
+        row = summarize(save(tmp_path, records))
+        return row["time_s"], row["load_s"], row["net_s"]
+    assert row_of() == (24.0, 1.5, 22.5)
+    assert row_of(extra_records=[(first, [])]) == (24.0, 1.5, "")            # analyzed again
+    assert row_of(extra_records=[(CHUNKS[1].id, [])]) == (24.0, 1.5, 22.5)   # another one
+    assert row_of("Not in the sample.") == (22.0, 1.5, "")                   # not counted
+    assert row_of(fail={first}) == (22.0, "", "")                            # no answer
+
+
+def test_the_loading_time_of_a_first_try_that_failed(tmp_path):
+    """Both tries are in the total; only the first one loaded the model."""
+    records = clean_records(tmp_path)
+    attempt = records[0]["attempts"][0]
+    records[0]["attempts"] = [
+        {**attempt, "metrics": {**attempt["metrics"], "load_s": 1.2}}, attempt]
+    row = summarize(save(tmp_path, records))
+    assert (row["time_s"], row["load_s"], row["net_s"]) == (26.0, 1.2, 24.8)
+
+
 def run_with(tmp_path, number, version="0.40.11", digest="a" * 64, load_s=7.0, **changes):
     return run_started(tmp_path, load_s, number, ollama_version=version, model_digest=digest,
                        **changes)

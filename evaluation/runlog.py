@@ -63,12 +63,17 @@ def anchor_record(index: int, anchor: Anchor) -> dict:
             "start": anchor.start, "end": anchor.end, "score": round(anchor.score, 4)}
 
 
+def first_load_s(record: dict) -> float | None:
+    """Loading time of the model in the first call of a record; None if not said."""
+    attempts = record.get("attempts") or [{}]
+    return (attempts[0].get("metrics") or {}).get("load_s")
+
+
 def start_state(record: dict) -> str:
     """State of the model when a run started, from its first record: "cold" (the first
     call had to load it), "warm" (it was already in memory) or "unknown" (the provider
     does not say how long the loading took, or the call had no answer): D-81."""
-    attempts = record.get("attempts") or [{}]
-    load_s = (attempts[0].get("metrics") or {}).get("load_s")
+    load_s = first_load_s(record)
     if load_s is None:
         return "unknown"
     return "cold" if load_s >= COLD_START_S else "warm"
