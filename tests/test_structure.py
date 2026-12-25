@@ -156,8 +156,8 @@ def test_latex_chapters_and_sections():
 def test_an_escaped_percent_does_not_hide_a_heading():
     source = "Up to 50\\% more. \\section{Next}\n"
     structure = Structure(source, "tex")
-    assert [s.title for s in structure.sections] == [None, "Next"]
-    assert structure.sections[1].start == source.index("\\section")
+    assert [c.title for c in structure.chapters] == [None, "Next"]
+    assert structure.chapters[1].start == source.index("\\section")
     assert_covers(structure, source)
 
 
@@ -182,4 +182,44 @@ def test_empty_text():
 
 def test_escaped_braces_in_a_latex_title():
     source = "\\section{The set \\} and more}\n"
-    assert [s.title for s in Structure(source, "tex").sections] == [r"The set \} and more"]
+    assert [c.title for c in Structure(source, "tex").chapters] == [r"The set \} and more"]
+
+
+ARTICLE = r"""\documentclass{article}
+\begin{document}
+% \chapter{Commented out}
+\begin{abstract}Text.\end{abstract}
+\section{Introduction}
+\subsection{Motivation}
+\subsubsection{Deeper}
+\section*{Method}
+\subsection*[Short]{Setup}
+\begin{verbatim}
+\chapter{In verbatim}
+\end{verbatim}
+\end{document}
+"""
+
+
+def test_a_latex_article_has_sections_as_chapters():
+    """Without \\chapter (commented or in a listing does not count) one level up (Q-23)."""
+    structure = Structure(ARTICLE, "tex")
+    assert outline(structure) == [
+        (None, [(None, 1)]),
+        ("Introduction", [(None, 5), ("Motivation", 6)]),
+        ("Method", [(None, 8), ("Setup", 9)]),
+    ]
+    assert_covers(structure, ARTICLE)
+
+
+def test_one_chapter_is_enough_to_use_the_levels_of_a_report():
+    """The same text, with a \\chapter at the end: subsections stay in their section."""
+    source = ARTICLE.replace("\\end{document}", "\\chapter*{Last}\n\\end{document}")
+    assert outline(Structure(source, "tex")) == [
+        (None, [(None, 1), ("Introduction", 5), ("Method", 8)]), ("Last", [(None, 13)])]
+
+
+def test_a_single_markdown_title_is_one_chapter():
+    """Decided on purpose: the levels of Markdown never change (Q-23)."""
+    source = "# Title\n\n## One\n\n### Deeper\n\n## Two\n"
+    assert outline(Structure(source, "md")) == [("Title", [(None, 1), ("One", 3), ("Two", 7)])]

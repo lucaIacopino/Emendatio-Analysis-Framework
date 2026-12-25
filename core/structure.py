@@ -5,7 +5,9 @@ document mode, which text is sent): it never changes the text. It is found by
 rules, one finder per format:
 - Markdown: `#` opens a chapter, `##` a section (also the underlined form,
   `Title` over `=====` or `-----`); deeper headings stay inside the section;
-- LaTeX: `\\chapter` and `\\section`, also starred or with a short title;
+- LaTeX: `\\chapter` opens a chapter and `\\section` a section; in a document
+  without `\\chapter` (class article) `\\section` opens a chapter and
+  `\\subsection` a section. Starred or with a short title, they count the same;
 - plain text and unknown formats: one block, no headings.
 
 Headings inside code (fenced blocks, verbatim, listings) or inside comments
@@ -92,7 +94,7 @@ def _markdown_headings(source: str) -> list[Heading]:
 
 
 # --- LaTeX ------------------------------------------------------------------------
-_TEX_HEADING = re.compile(r"\\(chapter|section)\*?\s*(?:\[[^\]]*\]\s*)?\{")
+_TEX_HEADING = re.compile(r"\\(chapter|section|subsection)\*?\s*(?:\[[^\]]*\]\s*)?\{")
 _TEX_VERBATIM = re.compile(
     r"\\begin\{(verbatim\*?|lstlisting|minted|comment)\}.*?(?:\\end\{\1\}|\Z)", re.S)
 _TEX_COMMENT = re.compile(r"(?<!\\)(?:\\\\)*%.*")
@@ -120,19 +122,22 @@ def _braced(source: str, start: int) -> str | None:
 def _latex_headings(source: str) -> list[Heading]:
     hidden = latex_verbatim_spans(source)
     hidden += [m.span() for m in _TEX_COMMENT.finditer(source)]
-    headings = []
+    found = []                              # (command, title, start)
     for match in _TEX_HEADING.finditer(source):
         if _inside(match.start(), hidden):
             continue
         title = _braced(source, match.end())
         if title is None:                   # braces never closed: broken source
             continue
-        level = CHAPTER if match.group(1) == "chapter" else SECTION
         line_start = source.rfind("\n", 0, match.start()) + 1
         # a heading written after other text on its line starts where it is
         start = match.start() if source[line_start:match.start()].strip() else line_start
-        headings.append(Heading(level, " ".join(title.split()), start))
-    return headings
+        found.append((match.group(1), " ".join(title.split()), start))
+    has_chapters = any(command == "chapter" for command, _, _ in found)
+    levels = {"chapter": CHAPTER, "section": SECTION} if has_chapters \
+        else {"section": CHAPTER, "subsection": SECTION}
+    return [Heading(levels[command], title, start) for command, title, start in found
+            if command in levels]
 
 
 # format -> function that finds its headings; a format not listed has none
