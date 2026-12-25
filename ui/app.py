@@ -616,7 +616,7 @@ class EmendatioApp(App):
             self.go_to(self.cursor)
         message = f"Text updated from {name}."
         if result.removed:
-            message += f" {len(result.removed)} suggestion(s) on the changed lines removed."
+            message += f" {len(result.removed)} suggestion(s) on the changed words removed."
         if self.analyzer is not None:
             waiting = [i for i, c in enumerate(self.document.chunks)
                        if interrupted and c.state == "pending"]

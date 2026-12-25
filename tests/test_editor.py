@@ -194,21 +194,22 @@ def test_the_line_is_the_one_of_the_text_in_the_editor(session):
     run(check)
 
 
-def test_a_changed_line_is_analyzed_again_and_the_rest_stays(session):
+def test_a_changed_part_is_analyzed_again_and_the_rest_stays(session):
     async def check(app, pilot, analyzer):
         await pilot.press("n", "a")
         analyzer.calls.clear()
         session.write = lambda text: text.replace("The datas is here.",
-                                                  "The datas was here.\nAnother eror.")
+                                                  "The numbers was here.\nAnother eror.")
         await pilot.press("x")
         await settle(app, pilot)
-        assert analyzer.calls == ["The datas was here.\nAnother eror."]     # only that part
+        assert analyzer.calls == ["The numbers was here.\nAnother eror."]   # only that part
         assert "The results show it." in pane_text(app)                     # still applied
         assert [r.strip() for r in summary_text(app) if r.strip()[0] == "L"] == [
-            "L5   datas", "L6   eror", "L10  eror"]
+            "L6   eror", "L10  eror"]
         assert "Analyzing 1 changed part(s) again" in app.notes[-1]
-        assert "1 suggestion(s) on the changed lines removed" in app.notes[-1]
-        await pilot.press("u")                                              # and undoable
+        assert "1 suggestion(s) on the changed words removed" in app.notes[-1]
+        app.set_current(0)
+        await pilot.press("r")                                              # and revertible
         assert "The results shows it." in pane_text(app)
     run(check)
 
