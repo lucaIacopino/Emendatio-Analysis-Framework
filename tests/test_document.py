@@ -223,6 +223,25 @@ def test_corrected_span_follows_the_shifts_of_earlier_changes():
     assert doc.can_undo
 
 
+@pytest.mark.parametrize("insertion_first", [True, False])
+def test_an_insertion_right_before_a_replaced_word(insertion_first):
+    """Both can be accepted (they touch different characters), in any order."""
+    pairs = [sug("dataset we", "single dataset we"), sug("dataset", "corpus")]
+    doc = make_document()
+    analyze(doc, 1, pairs if insertion_first else pairs[::-1])
+    insertion = next(i for i in doc.suggestions
+                     if doc.suggestions[i].suggestion.original == "dataset we")
+    [word] = set(doc.suggestions) - {insertion}
+    doc.accept(word)
+    doc.accept(insertion)
+    expected = "Our experiments was repeated twice on every single corpus we had available."
+    assert doc.chunk_text(1) == expected
+    assert expected in doc.corrected_text()
+    assert "".join(text for text, _ in doc.corrected_segments(1)) == expected
+    assert expected[slice(*doc.corrected_span(insertion))] == "single "
+    assert expected[slice(*doc.corrected_span(word))] == "corpus"
+
+
 # --- navigation, summary, saving -----------------------------------------------
 def test_navigation_follows_the_text_order():
     doc = make_document()

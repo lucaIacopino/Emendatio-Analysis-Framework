@@ -56,6 +56,13 @@ class Edit:
         return self.start < other.end and other.start < self.end
 
 
+def _edit_order(edit: Edit) -> tuple[int, int]:
+    """Text order of applied edits. An insertion right before a replaced word has the
+    same start as the word: it must come first, otherwise the word would replace
+    the inserted text instead of the original one."""
+    return edit.start, edit.end
+
+
 def _at_word_boundary(text: str, i: int) -> bool:
     """True if position i is not inside a word (start, end, or next to whitespace)."""
     return i <= 0 or i >= len(text) or text[i - 1].isspace() or text[i].isspace()
@@ -253,7 +260,9 @@ class Document:
         edit = self._edit_of(item)
         if edit is None:
             return []
-        return [other.id for other in self.suggestions.values()
+        # edits never leave their chunk: only the same chunk can have conflicts
+        others = (self.suggestions[i] for i in self.chunks[item.chunk_id].suggestion_ids)
+        return [other.id for other in others
                 if other.id != item.id and other.state in APPLIED
                 and self._edit_of(other).touches(edit)]
 
@@ -287,7 +296,7 @@ class Document:
             if other.id == sid or other.state not in APPLIED or other.chunk_id != item.chunk_id:
                 continue
             e = self._edit_of(other)
-            if e.end <= edit.start and not (e.start == e.end == edit.start and other.id > sid):
+            if e.end <= edit.start and not (edit.start == edit.end == e.start and other.id > sid):
                 shift += len(e.text) - (e.end - e.start)
         start = edit.start - chunk_start + shift
         length = len(edit.text) if item.state in APPLIED else edit.end - edit.start
@@ -307,7 +316,7 @@ class Document:
         end = len(self.source) if end is None else end
         edits = [self._edit_of(s) for s in self.suggestions.values() if s.state in APPLIED]
         return sorted((e for e in edits if start <= e.start and e.end <= end),
-                      key=lambda e: e.start)
+                      key=_edit_order)
 
     def _apply(self, text: str, offset: int, edits: list[Edit]) -> str:
         for e in reversed(edits):                           # from the end: positions stay valid
@@ -325,7 +334,7 @@ class Document:
         c = self.chunks[chunk_id].chunk
         applied = sorted(((self._edit_of(s), s.id) for s in self.suggestions.values()
                           if s.state in APPLIED and s.chunk_id == chunk_id),
-                         key=lambda pair: pair[0].start)
+                         key=lambda pair: _edit_order(pair[0]))
         segments, pos = [], c.start
         for edit, sid in applied:
             if edit.start > pos:
