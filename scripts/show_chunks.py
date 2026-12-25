@@ -9,6 +9,7 @@ import argparse
 from pathlib import Path
 
 from core.chunking import chunk_document
+from core.lines import LineIndex
 from llm.config import load_config
 
 CONFIG_FILE = Path(__file__).resolve().parent.parent / "config" / "default.toml"
@@ -25,8 +26,11 @@ def main() -> None:
     source = args.file.read_text(encoding="utf-8")
     chunks = chunk_document(source, args.min_words, args.max_words)
     print(f"{args.file}: {len(chunks)} chunks (min {args.min_words}, max {args.max_words} words)\n")
+    lines = LineIndex(source)
     for c in chunks:
-        print(f"===== chunk {c.id} | {c.kind} | {c.words} words | [{c.start}:{c.end}]")
+        first, last = lines.lines_of(c.start, c.end)
+        print(f"===== chunk {c.id} | {c.kind} | {c.words} words | lines {first}-{last} "
+              f"| [{c.start}:{c.end}]")
         print(c.text)
         print()
 
