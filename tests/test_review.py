@@ -241,6 +241,35 @@ def test_the_explanation_is_visible_even_if_the_words_already_are():
     run(check)
 
 
+def test_the_explanation_stays_visible_when_the_pane_loses_a_row():
+    """The bottom bar takes one more row when more commands are available."""
+    async def check(app, pilot):
+        view = app.query_one("#text")
+        app.set_current(sid_of(app, "a eror"))
+        await pilot.pause()
+        last = row_of(app, "Short.", 2)
+        view.scroll_to(y=last - view.size.height + 1, animate=False)    # the last visible
+        await pilot.pause()
+        y, height = view.scroll_offset.y, view.size.height
+        assert y > 0 and visible(app, "Short.", 2)
+        await pilot.resize_terminal(120, 14)
+        await pilot.pause()
+        assert view.size.height == height - 1
+        assert view.scroll_offset.y == y + 1                 # as little as possible
+        view.scroll_to(y=y + 3, animate=False)               # now there are rows to spare
+        await pilot.pause()
+        await pilot.resize_terminal(120, 13)
+        await pilot.pause()
+        assert view.scroll_offset.y == y + 3 and visible(app, "Short.", 2)
+        view.scroll_to(y=0, animate=False)                   # reading somewhere else
+        await pilot.pause()
+        assert not visible(app, "Short.", 2)
+        await pilot.resize_terminal(120, 12)
+        await pilot.pause()
+        assert view.scroll_offset.y == 0                     # not brought back
+    run(check, size=(120, 15))
+
+
 def test_page_keys_scroll_and_keep_the_current_error():
     async def check(app, pilot):
         view, current = app.query_one("#text"), app.current

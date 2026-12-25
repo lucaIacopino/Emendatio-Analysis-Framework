@@ -114,6 +114,7 @@ class ReviewView(ScrollView, can_focus=False):
         self._styles: dict[int, list[tuple[int, int, Style]]] = {}
         self._cursor_line = 1
         self._width = 0
+        self._height = 0
 
     # --- state ------------------------------------------------------------------
     def update_view(self) -> None:
@@ -150,6 +151,13 @@ class ReviewView(ScrollView, can_focus=False):
             keep = self._screen_row(self.current)
             self._arrange()
             self._restore(self.current, keep)
+        elif event.size.height < self._height:         # e.g. the bottom bar took a row
+            top, bottom = self._current_rows()
+            y = self.scroll_target_y
+            if top >= y and bottom < y + self._height:  # it was all visible: it stays so
+                self.scroll_to(y=max(y, min(top, bottom - event.size.height + 1)),
+                               animate=False)
+        self._height = event.size.height
 
     # --- layout -----------------------------------------------------------------
     def _wrap(self, text: str, width: int) -> list[tuple[int, int]]:
@@ -391,14 +399,16 @@ class ReviewView(ScrollView, can_focus=False):
         if self.size.height == 0:                       # not on the screen yet
             return
         self._restore(sid, keep)                        # the explanation opens in place
-        mark = self.mark_of(sid)
-        top = self.row_of(mark.start if mark else self.text.position(cursor))
-        bottom = top
+        self.show_rows(*self._current_rows())
+
+    def _current_rows(self) -> tuple[int, int]:
+        """First and last row of the current suggestion: its words, its explanation."""
+        mark = self.mark_of(self.current)
+        top = self.row_of(mark.start if mark else self.text.position(self.cursor))
         for entry, _ in self.layout_.side.values():
-            if sid is not None and entry.sid == sid:
-                bottom = entry.top + len(entry.rows) - 1
-                break
-        self.show_rows(top, bottom)
+            if self.current is not None and entry.sid == self.current:
+                return top, entry.top + len(entry.rows) - 1
+        return top, top
 
     def show_rows(self, top: int, bottom: int) -> None:
         """Scroll only if the rows are not all visible; then put them at one third."""
