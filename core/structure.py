@@ -65,11 +65,17 @@ def _inside(position: int, spans: list[tuple[int, int]]) -> bool:
     return any(start <= position < end for start, end in spans)
 
 
+def front_matter_span(source: str) -> tuple[int, int] | None:
+    """(start, end) of the metadata block at the beginning of a Markdown file."""
+    match = _FRONT_MATTER.match(source)
+    return match.span() if match else None
+
+
 def _markdown_headings(source: str) -> list[Heading]:
     hidden = code_spans(source) + [m.span() for m in _MD_COMMENT.finditer(source)]
-    front = _FRONT_MATTER.match(source)
+    front = front_matter_span(source)
     if front:
-        hidden.append(front.span())
+        hidden.append(front)
     headings = []
     for match in _ATX.finditer(source):
         level = len(match.group(1))
@@ -92,6 +98,11 @@ _TEX_VERBATIM = re.compile(
 _TEX_COMMENT = re.compile(r"(?<!\\)(?:\\\\)*%.*")
 
 
+def latex_verbatim_spans(source: str) -> list[tuple[int, int]]:
+    """(start, end) of the environments whose content is not LaTeX prose."""
+    return [m.span() for m in _TEX_VERBATIM.finditer(source)]
+
+
 def _braced(source: str, start: int) -> str | None:
     """Content of the braces opened just before `start` (nested braces included)."""
     depth, i = 1, start
@@ -107,7 +118,7 @@ def _braced(source: str, start: int) -> str | None:
 
 
 def _latex_headings(source: str) -> list[Heading]:
-    hidden = [m.span() for m in _TEX_VERBATIM.finditer(source)]
+    hidden = latex_verbatim_spans(source)
     hidden += [m.span() for m in _TEX_COMMENT.finditer(source)]
     headings = []
     for match in _TEX_HEADING.finditer(source):

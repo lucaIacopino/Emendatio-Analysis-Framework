@@ -408,16 +408,25 @@ class Document:
                  and (s.state == "pending" or not only_pending)]
         return sorted(items, key=self._position)
 
-    def next_suggestion(self, after: int | None = None, only_pending: bool = True) -> int | None:
-        ids = self._ordered(only_pending)
-        if after is None or after not in self.suggestions:
-            return ids[0] if ids else None
-        later = [i for i in ids if self._position(i) > self._position(after)]
-        return later[0] if later else None
+    def _from(self, sid: int | None, position: int | None) -> tuple[int, int] | None:
+        """Where a search starts: a suggestion, else a position of the text."""
+        if sid is not None and sid in self.suggestions:
+            return self._position(sid)
+        return None if position is None else (position, -1)     # before those that start there
 
-    def previous_suggestion(self, before: int, only_pending: bool = False) -> int | None:
+    def next_suggestion(self, after: int | None = None, only_pending: bool = True,
+                        position: int | None = None) -> int | None:
+        """The suggestion after `after`; without it, the first one from `position` on
+        (from the beginning of the text if that is missing too)."""
+        here = self._from(after, position)
+        return next((i for i in self._ordered(only_pending)
+                     if here is None or self._position(i) > here), None)
+
+    def previous_suggestion(self, before: int | None, only_pending: bool = False,
+                            position: int | None = None) -> int | None:
+        here = self._from(before, position)
         earlier = [i for i in self._ordered(only_pending)
-                   if self._position(i) < self._position(before)]
+                   if here is not None and self._position(i) < here]
         return earlier[-1] if earlier else None
 
 

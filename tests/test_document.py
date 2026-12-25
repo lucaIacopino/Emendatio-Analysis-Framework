@@ -255,6 +255,19 @@ def test_navigation_follows_the_text_order():
     assert doc.next_suggestion() == a                         # only pending ones by default
 
 
+def test_navigation_from_a_position_of_the_text():
+    """Without a current suggestion the search starts where the cursor is."""
+    doc = make_document()
+    a, b = analyze(doc, 0, [sug("results shows", "results show"), sug("more faster", "faster")])
+    first, second = doc.edit_of(a).start, doc.edit_of(b).start
+    assert doc.next_suggestion(None, position=first) == a       # one that starts right there
+    assert doc.next_suggestion(None, position=first + 1) == b
+    assert doc.next_suggestion(None, position=second + 1) is None
+    assert doc.previous_suggestion(None, position=second) == a
+    assert doc.previous_suggestion(None, position=first) is None
+    assert doc.next_suggestion(a, position=0) == b              # the suggestion wins
+
+
 def test_summary_counts():
     doc = make_document()
     s1, s2 = analyze(doc, 0, [sug("results shows", "results show"),
