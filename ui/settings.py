@@ -22,11 +22,12 @@ from core.userdir import user_config_dir
 from llm.analyze import ProviderError, list_models
 from llm.keys import find_api_key, keys_path, needs_key, save_api_key
 from llm.providers import ProviderConfigError, profile_names
+from ui.editor import AUTO, EDITORS, is_installed, resolve_editor
 from ui.looks import LOOKS, MODES
 from ui.summary import SUMMARY_STYLES
 
 # The only [ui] keys a user may override, with the type of their value.
-USER_KEYS = {"look": str, "mode": str, "line_numbers": bool, "summary": str}
+USER_KEYS = {"look": str, "mode": str, "line_numbers": bool, "summary": str, "editor": str}
 
 
 def user_settings_path() -> Path:
@@ -58,6 +59,12 @@ def ui_preferences(config: dict, settings: dict) -> dict:
     merged.update({key: user[key] for key, kind in USER_KEYS.items()
                    if isinstance(user.get(key), kind)})
     return merged
+
+
+def editor_option(ui: dict) -> str:
+    """External editor from [ui]: a supported name, or "auto" ($VISUAL, $EDITOR, nano)."""
+    name = str(ui.get("editor", "")).strip().lower()
+    return name if name in EDITORS else AUTO
 
 
 def view_options(ui: dict) -> tuple[bool, str]:
@@ -226,6 +233,11 @@ class SettingsScreen(ModalScreen[bool]):
                                                app.summary_style)
                 yield from self.compose_choice("Line numbers", "numbers", ("on", "off"),
                                                "on" if app.line_numbers else "off")
+                labels = {name: name if is_installed(name) else f"{name} (missing)"
+                          for name in EDITORS}
+                labels[AUTO] = f"auto ({resolve_editor(AUTO)})"     # what it means here
+                yield from self.compose_choice("Editor (x)", "editor", (AUTO, *EDITORS),
+                                               app.editor, labels)
             if app.config is not None:
                 yield from self.compose_model()
             yield Label(f"[dim]Save writes {user_settings_path()}[/dim]")
@@ -234,13 +246,15 @@ class SettingsScreen(ModalScreen[bool]):
                 yield Button("Cancel (c)", id="settings-cancel", compact=True)
 
     @staticmethod
-    def compose_choice(title: str, name: str, values, current: str) -> ComposeResult:
+    def compose_choice(title: str, name: str, values, current: str,
+                       labels: dict[str, str] | None = None) -> ComposeResult:
         """A titled group of radio buttons: #<name>-set, #<name>-<value>."""
         with Vertical(classes="choice"):
             yield Label(title)
             with RadioSet(id=f"{name}-set"):
                 for value in values:
-                    yield RadioButton(value, name=value, id=f"{name}-{value}",
+                    yield RadioButton((labels or {}).get(value, value), name=value,
+                                      id=f"{name}-{value}",
                                       value=value == current)
 
     def chosen(self, name: str) -> str:
@@ -320,7 +334,7 @@ class SettingsScreen(ModalScreen[bool]):
             return
         if event.radio_set.id in ("look-set", "mode-set"):
             self.app.apply_look(self.chosen("look"), self.chosen("mode"))
-        else:
+        elif event.radio_set.id in ("numbers-set", "summary-set"):
             self.app.set_view(self.chosen("numbers") == "on", self.chosen("summary"))
 
     def on_key(self, event) -> None:
@@ -365,11 +379,13 @@ class SettingsScreen(ModalScreen[bool]):
             path = save_user_settings(self.app.look.name, self.app.mode,
                                       provider=provider, model=model,
                                       line_numbers=self.app.line_numbers,
-                                      summary=self.app.summary_style)
+                                      summary=self.app.summary_style,
+                                      editor=self.chosen("editor"))
         except OSError as error:
             self.app.notify(f"Could not save the settings: {error}", severity="error",
                             timeout=8)
             return
+        self.app.editor = self.chosen("editor")
         self.app.notify(f"Settings saved in {path}.", timeout=4)
         self.dismiss(True)
 

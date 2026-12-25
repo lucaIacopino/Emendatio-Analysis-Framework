@@ -62,6 +62,8 @@ look = "cards"               # visual style: "cards" | "linear" | "paper" | "gla
 mode = "dark"                # "dark" | "light"; Ctrl+P switches theme while the app runs
 line_numbers = true          # hard line numbers next to the text (key g, D-66)
 summary = "tree"             # error summary: "tree" (indented) | "list" (separators) (key t, D-75)
+editor = "auto"              # external editor (key x, D-76): "vim" | "nano" | "micro" | "emacs", or
+                             # "auto" = $VISUAL or $EDITOR if it is one of them, else nano
 
 [chunking]
 min_words = 40               # merge short paragraphs up to this size (D-26)

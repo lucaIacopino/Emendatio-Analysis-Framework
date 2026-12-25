@@ -22,6 +22,7 @@ COMMANDS = {command.action: command for command in [
     Command("quit", "Quit", "q", "quit"),
     # Edit
     Command("undo", "Undo last decision", "u", "undo"),
+    Command("editor", "Open in external editor…", "x", "editor"),
     # Review
     Command("accept", "Accept", "a", "accept"),
     Command("ignore", "Ignore", "i", "ignore"),
@@ -50,7 +51,7 @@ COMMANDS = {command.action: command for command in [
 SEPARATOR = None
 MENUS: list[tuple[str, list[str | None]]] = [
     ("File", ["save", SEPARATOR, "quit"]),
-    ("Edit", ["undo"]),
+    ("Edit", ["undo", SEPARATOR, "editor"]),
     ("Review", ["accept", "ignore", "edit", "revert", "goto_blocker", SEPARATOR,
                 "next", "previous", "step(1)", "step(-1)", "section(1)", "section(-1)"]),
     ("View", ["toggle_numbers", SEPARATOR, "summary_style('tree')", "summary_style('list')",

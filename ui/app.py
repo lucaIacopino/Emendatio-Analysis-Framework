@@ -20,19 +20,22 @@ from pathlib import Path
 from typing import Callable
 
 from textual import work
-from textual.app import App, ComposeResult, SystemCommand
+from textual.app import App, ComposeResult, SuspendNotSupported, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Header, Static
 
 from core.anchor import Anchor
+from core.chunking import chunk_document
 from core.document import Document, DocumentError, save_corrected
+from core.external_edit import Chunker, apply_external_edit
 from core.structure import Structure
 from llm.analyze import AnalysisError, ProviderError
 from llm.schema import AnalysisResult
 from llm.providers import current_profile, select_provider
 from ui.commands import COMMANDS, key_label, key_variants
 from ui.dialogs import ChoiceScreen, EditScreen
+from ui.editor import AUTO, EditorError, edit_text, resolve_editor
 from ui.help import HelpScreen
 from ui.looks import ALL_CSS, resolve_look
 from ui.menus import CommandBar, MenuBar, MenuScreen, MenuTitle
@@ -80,7 +83,8 @@ class EmendatioApp(App):
                  model_label: str, analyzer: Analyzer | None = None,
                  look: str | None = None, mode: str | None = None,
                  source_path: Path | None = None, config: dict | None = None,
-                 line_numbers: bool = True, summary: str = "tree"):
+                 line_numbers: bool = True, summary: str = "tree", editor: str = AUTO,
+                 chunker: Chunker | None = None):
         super().__init__()
         self.look, self.mode = resolve_look(look, mode)   # visual style (D-47)
         self.document = document
@@ -92,6 +96,9 @@ class EmendatioApp(App):
         self.config = config                # the running configuration (provider, D-55)
         self.line_numbers = line_numbers    # View options (D-75)
         self.summary_style = summary
+        self.editor = editor                # external editor: a name, or "auto" (D-76)
+        # how the parts changed in the editor are cut again: the same as at the start
+        self.chunker = chunker or (lambda text: chunk_document(text, 40, 200))
         self.cursor = 0                     # where the user is, in the reference text
         self.current: int | None = None     # current suggestion id
         self.source_path = source_path      # None: built-in sample, nothing to save
@@ -222,8 +229,10 @@ class EmendatioApp(App):
                 hint = self.restart_hint() if self.stopped_reason else \
                     "Press Ctrl+R to try this part again."
                 text, kind = f"✗ Analysis failed: {item.error}. {hint}", "error"
-            elif item.state == "pending" and self.stopped_reason:
+            elif item.state == "pending" and self.stopped_reason and not item.edited:
                 text, kind = "○ not analyzed: the analysis stopped (Ctrl+R)", "warning"
+            elif item.edited:
+                text, kind = "↻ changed in the editor: to analyze again", "warning"
             elif item.stale:
                 text, kind = "↻ the text before it changed: Ctrl+R analyzes it again", "warning"
             if text:
@@ -267,7 +276,8 @@ class EmendatioApp(App):
             pair = usable(f"{action}(-1)", f"{action}(1)")
             shown += [(a, key, "") for a, key, _ in pair[:-1]]
             shown += [(a, key, label) for a, key, _ in pair[-1:]]
-        return shown + usable("next", "undo", "reanalyze", "save", "menu", "help", "quit")
+        return shown + usable("next", "undo", "editor", "reanalyze", "save", "menu",
+                              "help", "quit")
 
     def run_command(self, action: str) -> None:
         """Run a command chosen with the mouse: the same action as its key."""
@@ -374,49 +384,54 @@ class EmendatioApp(App):
             self.analyze_all()
         self.refresh_status()
 
-    def _next_in_queue(self) -> int | None:
-        """UI thread: first queued chunk, or None (and the worker is over)."""
+    def _start_next(self) -> tuple[Document, int, str, str] | None:
+        """UI thread: start the first queued chunk. Returns (document, chunk, context,
+        target), or None when the queue is empty (and the worker is over)."""
         if not self.queue:
             self.analysis_running = False
             self.refresh_status()
             return None
         index = min(self.queue)
         self.queue.discard(index)
-        return index
+        self.document.set_analyzing(index)
+        self.refresh_all()
+        return (self.document, index,
+                self.document.context_for(index),       # the context as it is *now* (D-12)
+                self.document.chunks[index].chunk.text)
 
     @work(thread=True, exclusive=True, group="analysis")
     def analyze_all(self) -> None:
         """Analyze the queued chunks, top-down, one at a time."""
-        while (index := self.call_from_thread(self._next_in_queue)) is not None:
-            context = self.call_from_thread(self._start_chunk, index)
+        while (started := self.call_from_thread(self._start_next)) is not None:
+            document, index, context, target = started
             try:
-                result, anchors = self.analyzer(context, self.document.chunks[index].chunk.text)
+                result, anchors = self.analyzer(context, target)
             except ProviderError as error:            # the model could not answer (D-50)
                 if error.stops_queue:                 # server down, model missing, key, quota
-                    self.call_from_thread(self._stop_analysis, index, str(error), error.kind)
+                    self.call_from_thread(self._stop_analysis, document, index, str(error),
+                                          error.kind)
                     return
-                self.call_from_thread(self._fail_chunk, index, str(error))   # e.g. timeout
+                self.call_from_thread(self._fail_chunk, document, index, str(error))  # timeout
                 continue
             except AnalysisError as error:            # it answered, nothing usable
-                self.call_from_thread(self._fail_chunk, index, str(error))
+                self.call_from_thread(self._fail_chunk, document, index, str(error))
                 continue
             except ConnectionError as error:          # an adapter that does not translate
-                self.call_from_thread(self._stop_analysis, index, str(error))
+                self.call_from_thread(self._stop_analysis, document, index, str(error))
                 return
             except Exception as error:                # a bug: fail this chunk, keep the app
-                self.call_from_thread(self._fail_chunk, index,
+                self.call_from_thread(self._fail_chunk, document, index,
                                       f"unexpected error: {type(error).__name__}: {error}")
                 continue
-            self.call_from_thread(self._finish_chunk, index, result, anchors, context)
+            self.call_from_thread(self._finish_chunk, document, index, result, anchors, context)
 
     # These run on the UI thread (called with call_from_thread).
-    def _start_chunk(self, index: int) -> str:
-        self.document.set_analyzing(index)
-        self.refresh_all()
-        return self.document.context_for(index)     # context as it is *now* (D-12)
-
-    def _finish_chunk(self, index: int, result: AnalysisResult,
+    # The text may have changed in the external editor during the call: then the answer
+    # is about a document that is no longer there, and is thrown away (D-77).
+    def _finish_chunk(self, document: Document, index: int, result: AnalysisResult,
                       anchors: list[Anchor], context: str) -> None:
+        if document is not self.document:
+            return
         lost = self.document.set_analysis(index, result, anchors, context)
         if index == self.chunk_at(self.cursor) and self.current not in self.document.suggestions:
             self.refresh_all()                        # first result where the user is
@@ -429,7 +444,9 @@ class EmendatioApp(App):
                         f"no longer proposed and removed from the text: {changes}",
                         severity="warning", timeout=12)
 
-    def _fail_chunk(self, index: int, message: str) -> None:
+    def _fail_chunk(self, document: Document, index: int, message: str) -> None:
+        if document is not self.document:
+            return
         self.document.set_error(index, message)
         self.refresh_all()
 
@@ -445,9 +462,10 @@ class EmendatioApp(App):
                     "then press Ctrl+R or click Re-analyze.")
         return "When it is solved (e.g. Ollama started again), press Ctrl+R or click Re-analyze."
 
-    def _stop_analysis(self, index: int, message: str, kind: str = "") -> None:
+    def _stop_analysis(self, document: Document, index: int, message: str,
+                       kind: str = "") -> None:
         self.stopped_reason, self.stopped_kind = message, kind   # shown on the chunk
-        self._fail_chunk(index, message)
+        self._fail_chunk(document, index, message)
         self.queue.clear()                            # Ctrl+R asks again later
         self.analysis_running = False
         self.refresh_all()
@@ -555,6 +573,54 @@ class EmendatioApp(App):
         sid = self.first_suggestion_in(*stop)
         if sid is not None:
             self.set_current(sid)               # scrolls more only if it is not visible
+
+    def action_editor(self) -> None:
+        """x: the current text in the external editor, at the current line (D-68)."""
+        name = resolve_editor(self.editor)
+        line = self.query_one(ReviewView).cursor_line
+        try:
+            with self.suspend():                # the app waits; the terminal is the editor's
+                text = edit_text(self.document.corrected_text(), line, name, self.editor_file())
+        except SuspendNotSupported:
+            self.notify("This terminal cannot be left to another program.",
+                        severity="error", timeout=6)
+        except (EditorError, OSError) as error:
+            self.notify(f"External editor: {error}.", severity="error", timeout=12)
+        else:
+            self.text_edited(text, name)
+
+    def editor_file(self) -> str:
+        """Name of the temporary file: the one of the document, with its extension."""
+        return self.source_path.name if self.source_path else f"text.{self.doc_format}"
+
+    def text_edited(self, text: str, name: str = "the editor") -> None:
+        """Take the text that comes out of the editor as the new text (D-77)."""
+        result = apply_external_edit(self.document, text, self.chunker)
+        if result is None:
+            self.notify(f"No changes from {name}.", timeout=3)
+            return
+        interrupted = self.analysis_running         # also what was still to do goes on
+        self.document = result.document
+        self.structure = Structure(self.document.source, self.doc_format)
+        self.query_one(ReviewView).document = self.document
+        self.queue.clear()                          # the numbers of the chunks changed
+        if self.current not in self.document.suggestions:
+            self.current, self.cursor = None, result.first_change
+        self.refresh_all()
+        if self.current is not None:
+            self.set_current(self.current)
+        else:
+            self.go_to(self.cursor)
+        message = f"Text updated from {name}."
+        if result.removed:
+            message += f" {len(result.removed)} suggestion(s) on the changed lines removed."
+        if self.analyzer is not None:
+            waiting = [i for i, c in enumerate(self.document.chunks)
+                       if interrupted and c.state == "pending"]
+            self.request_analysis([*result.changed, *waiting])
+            if result.changed:
+                message += f" Analyzing {len(result.changed)} changed part(s) again."
+        self.notify(message, timeout=5)
 
     def action_goto_blocker(self) -> None:
         blockers = self.document.blocked_by(self.current) if self.current is not None else []

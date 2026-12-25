@@ -28,8 +28,8 @@ from llm.providers import (ProviderConfigError, current_profile, load_user_profi
                            profile_names, select_provider)
 from ui.app import Analyzer, EmendatioApp
 from ui.looks import LookError, resolve_look
-from ui.settings import (load_user_settings, ui_preferences, user_settings_path,
-                         view_options)
+from ui.settings import (editor_option, load_user_settings, ui_preferences,
+                         user_settings_path, view_options)
 
 REPO_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = REPO_DIR / "config" / "default.toml"
@@ -176,9 +176,11 @@ def choose_look(config: dict):
         return resolve_look(defaults.get("look"), defaults.get("mode"))
 
 
-def choose_view(config: dict) -> tuple[bool, str]:
-    """Line numbers and summary presentation: the user's choice over the defaults."""
-    return view_options(ui_preferences(config, load_user_settings()[0]))
+def choose_view(config: dict) -> tuple[bool, str, str]:
+    """Line numbers, summary presentation and external editor: the user's choice over
+    the defaults."""
+    ui = ui_preferences(config, load_user_settings()[0])
+    return *view_options(ui), editor_option(ui)
 
 
 def main() -> int:
@@ -237,9 +239,11 @@ def main() -> int:
     config["document"]["format"] = doc_format
     config["document"]["language"] = language
 
-    chunks = chunk_document(source, config["chunking"]["min_words"],
-                            config["chunking"]["max_words"])
-    document = Document(source, chunks)
+    def chunker(text: str):
+        return chunk_document(text, config["chunking"]["min_words"],
+                              config["chunking"]["max_words"])
+
+    document = Document(source, chunker(source))
     provider, profile = current_profile(config)
     model = profile["model"]
     analyzer = None
@@ -248,10 +252,11 @@ def main() -> int:
             return 1
         label = args.file.stem if args.file is not None else "sample"
         analyzer = make_analyzer(config, RunLogger(config, label=label))
-    line_numbers, summary = choose_view(config)                      # D-75
+    line_numbers, summary, editor = choose_view(config)              # D-75, D-76
     EmendatioApp(document, doc_format, file_label, f"{provider}: {model} · {language}",
                  analyzer=analyzer, look=look.name, mode=mode,
-                 line_numbers=line_numbers, summary=summary,
+                 line_numbers=line_numbers, summary=summary, editor=editor,
+                 chunker=chunker,
                  source_path=args.file,         # None for the sample: nothing to save
                  config=config).run()           # provider can be changed in Settings
     return 0

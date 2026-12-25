@@ -105,7 +105,8 @@ def test_save_keeps_the_choice_and_writes_the_file(xdg):
         assert not isinstance(app.screen, SettingsScreen)
         assert app.look.name == "linear"
         assert load_user_settings()[0] == {"ui": {"look": "linear", "mode": "dark",
-                                                  "line_numbers": True, "summary": "tree"}}
+                                                  "line_numbers": True, "summary": "tree",
+                                                  "editor": "auto"}}
     run(check)
 
 
@@ -148,7 +149,7 @@ def test_view_keys_are_kept_with_the_other_settings(xdg):
             "llm": {"provider": "gemini", "model": "g-1"}}            # nothing lost
     run(check)
     config = {"ui": {"line_numbers": True, "summary": "tree"}}
-    assert main.choose_view(config) == (False, "list")               # used at the next start
+    assert main.choose_view(config) == (False, "list", "auto")       # used at the next start
 
 
 def test_wrong_view_values_give_the_defaults(xdg):
