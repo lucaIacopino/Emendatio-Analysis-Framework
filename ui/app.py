@@ -103,7 +103,7 @@ class EmendatioApp(App):
         self.chunker = chunker or (lambda text: chunk_document(text, 40, 200))
         self.cursor = 0                     # where the user is, in the reference text
         self.current: int | None = None     # current suggestion id
-        self.source_path = source_path      # None: built-in sample, nothing to save
+        self.source_path = source_path      # None: a text without a file, nothing to save
         self.file_style = file_style        # of the source file, used when saving (D-84)
         self.saved_text = document.source   # text of the last save (D-49)
         self.queue: set[int] = set()        # chunks waiting for the analysis worker
@@ -740,7 +740,7 @@ class EmendatioApp(App):
     def action_save(self) -> None:
         """s: write <name>.corrected.<ext>; warn first if something is unfinished."""
         if self.source_path is None:
-            self.notify("Built-in sample text: there is no file to save to.", timeout=3)
+            self.notify("This text has no file to save to.", timeout=3)
             return
         problems = self.open_problems()
         if not problems:

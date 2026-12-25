@@ -14,21 +14,15 @@ class OptionError(Exception):
     """An option that cannot be used (e.g. an unsupported format)."""
 
 
-def resolve_format(file: Path | None, format_arg: str | None,
-                   supported: list[str], fallback: str) -> str:
-    """Format code: --format, else the extension of `file`.
-
-    `fallback` is used only when there is no file at all (built-in sample text).
-    """
+def resolve_format(file: Path, format_arg: str | None, supported: list[str]) -> str:
+    """Format code: --format, else the extension of `file`."""
     if format_arg:
         code = format_arg.lower().removeprefix(".")
         source = f"--format {format_arg}"
-    elif file is not None:
+    else:
         code = file.suffix.lower().removeprefix(".")
         source = (f"extension '{file.suffix}' of {file.name}" if file.suffix
                   else f"{file.name} (no extension)")
-    else:
-        return fallback
     if code not in supported:
         raise OptionError(f"unsupported format from {source}: "
                           f"use --format {'|'.join(supported)}")

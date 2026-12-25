@@ -20,7 +20,7 @@ from core.chunking import chunk_document
 from core.document import Document
 from core.options import (OptionError, format_language_table, resolve_format,
                           resolve_language)
-from core.textfile import FileStyle, read_text_file
+from core.textfile import read_text_file
 from evaluation.runlog import RunLogger
 from llm.analyze import AnalysisError, ProviderError, analyze, list_models
 from llm.config import load_config
@@ -37,35 +37,16 @@ CONFIG_FILE = REPO_DIR / "config" / "default.toml"
 FORMATS_FILE = REPO_DIR / "prompts" / "formats.toml"
 LANGUAGES_FILE = REPO_DIR / "prompts" / "languages.toml"
 
-# TODO: remove before the final release, together with the default below
-# (used when no file is given, to try the interface quickly).
-SAMPLE_TEXT = """# The Solar System 🪐
-
-The Solar System is the planetary system in which our Earth is located. It consists of the Sun and all the celestial bodies that orbit around it, kept in motion by its immense gravitational pull.
-
-### The Main Planets
-The planets are divided into two main categories:
-* **Terrestrial planets:** Mercury, Venus, Earth, and Mars. They are relatively small, have a solid rocky surface, and are located closer to our star.
-* **Gas giants:** Jupiter, Saturn, Uranus, and Neptune. They are enormous and composed mainly of gas and ice.
-
-> "Astronomy compels the soul to look upwards and leads us from this world to another."
-> *— Plato*
-
-**Some space facts:**
-1. The Sun alone contains about `99.8%` of all the mass in the entire Solar System.
-2. A single day on Venus lasts longer than an entire Venusian year.
-3. Saturn is not the only planet to have rings, but its rings are by far the most spectacular and visible.
-"""
-
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="LLM-assisted proofreading of .md / .txt files.",
-        epilog="Language codes: python main.py --list-languages")
-    parser.add_argument(
-        "-f", "--file", type=Path,
-        # TODO: make it mandatory (required=True) in the final version.
-        help="file to proofread (without it, a built-in sample text is used)")
+        prog="python main.py",
+        description="LLM-assisted proofreading of .md, .txt and .tex files.",
+        usage="%(prog)s -f FILE [options]\n"
+              "       %(prog)s --list-languages | --list-providers | --list-models",
+        epilog="Example: python main.py -f thesis.md --lang en_GB")
+    parser.add_argument("-f", "--file", type=Path,
+                        help="file to proofread (required, except with the --list options)")
     parser.add_argument("--format", help="document format: md, txt or tex "
                         "(default: from the file extension)")
     parser.add_argument("--lang", help="language of the text: a code (e.g. it, en_GB) "
@@ -81,7 +62,12 @@ def parse_args() -> argparse.Namespace:
                         help="print the provider profiles and whether their key is found")
     parser.add_argument("--list-models", action="store_true",
                         help="print the models offered by the provider and exit")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.file is None and not (args.list_languages or args.list_providers
+                                  or args.list_models):
+        parser.error("no file to proofread: use -f FILE "
+                     "(to try the program: -f samples/solar_system.md)")
+    return args
 
 
 def choose_provider(config: dict, args: argparse.Namespace, require_model: bool = True) -> None:
@@ -210,18 +196,14 @@ def main() -> int:
             return 1
         return 0
 
-    if args.file is not None:
-        if not args.file.is_file():
-            print(f"Error: the file '{args.file}' does not exist.")
-            return 1
-        source, style = read_text_file(args.file)
-        file_label = args.file.name
-    else:
-        source, style, file_label = SAMPLE_TEXT, FileStyle(), "(sample text)"
+    if not args.file.is_file():
+        print(f"Error: the file '{args.file}' does not exist.")
+        return 1
+    source, style = read_text_file(args.file)
 
     try:
         supported = list(load_config(FORMATS_FILE))
-        doc_format = resolve_format(args.file, args.format, supported, fallback="md")
+        doc_format = resolve_format(args.file, args.format, supported)
     except OptionError as error:
         print(f"Error: {error}")
         return 1
@@ -251,14 +233,13 @@ def main() -> int:
     if not args.no_analyze:
         if not ensure_api_key(config):
             return 1
-        label = args.file.stem if args.file is not None else "sample"
-        analyzer = make_analyzer(config, RunLogger(config, label=label))
+        analyzer = make_analyzer(config, RunLogger(config, label=args.file.stem))
     line_numbers, summary, editor = choose_view(config)              # D-75, D-76
-    EmendatioApp(document, doc_format, file_label, f"{provider}: {model} · {language}",
+    EmendatioApp(document, doc_format, args.file.name, f"{provider}: {model} · {language}",
                  analyzer=analyzer, look=look.name, mode=mode,
                  line_numbers=line_numbers, summary=summary, editor=editor,
                  chunker=chunker,
-                 source_path=args.file,         # None for the sample: nothing to save
+                 source_path=args.file,
                  file_style=style,              # saved as it was (D-84, D-87)
                  config=config).run()           # provider can be changed in Settings
     return 0

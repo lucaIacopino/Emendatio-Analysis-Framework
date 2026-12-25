@@ -170,7 +170,7 @@ def test_commands_behind_a_dialog_are_disabled(tmp_path):
     run(check, path=tmp_path / "thesis.md")
 
 
-def test_sample_text_has_nothing_to_save():
+def test_a_text_without_a_file_has_nothing_to_save():
     async def check(app, pilot, analyzer):
         await pilot.press("s")
         await pilot.pause()

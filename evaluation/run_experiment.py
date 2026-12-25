@@ -78,8 +78,7 @@ def prepare_config(args: argparse.Namespace) -> dict:
         print(f"Warning: {warning}")
     select_provider(config, args.provider, args.model)
     supported = list(load_config(FORMATS_FILE))
-    config["document"]["format"] = resolve_format(args.file, args.format, supported,
-                                                  fallback="md")
+    config["document"]["format"] = resolve_format(args.file, args.format, supported)
     language, warning = resolve_language(args.lang, config["document"]["language"],
                                          load_config(LANGUAGES_FILE))
     if warning:

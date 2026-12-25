@@ -12,25 +12,21 @@ CODES = {"en": "English", "it": "Italian", "en_GB": "British English"}
 
 
 def test_format_from_option_wins_over_extension():
-    assert resolve_format(Path("notes.txt"), "md", SUPPORTED, "md") == "md"
-    assert resolve_format(Path("notes.txt"), ".TEX", SUPPORTED, "md") == "tex"
+    assert resolve_format(Path("notes.txt"), "md", SUPPORTED) == "md"
+    assert resolve_format(Path("notes.txt"), ".TEX", SUPPORTED) == "tex"
 
 
 def test_format_from_extension():
-    assert resolve_format(Path("thesis.MD"), None, SUPPORTED, "txt") == "md"
-
-
-def test_fallback_only_without_a_file():
-    assert resolve_format(None, None, SUPPORTED, "md") == "md"
+    assert resolve_format(Path("thesis.MD"), None, SUPPORTED) == "md"
 
 
 def test_unsupported_format_is_an_error():
     with pytest.raises(OptionError, match="docx"):
-        resolve_format(Path("thesis.docx"), None, SUPPORTED, "md")
+        resolve_format(Path("thesis.docx"), None, SUPPORTED)
     with pytest.raises(OptionError):
-        resolve_format(Path("README"), None, SUPPORTED, "md")     # no extension
+        resolve_format(Path("README"), None, SUPPORTED)           # no extension
     with pytest.raises(OptionError):
-        resolve_format(Path("a.md"), "rst", SUPPORTED, "md")
+        resolve_format(Path("a.md"), "rst", SUPPORTED)
 
 
 def test_language_resolution():

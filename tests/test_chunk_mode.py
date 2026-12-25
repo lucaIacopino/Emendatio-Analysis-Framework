@@ -80,6 +80,14 @@ def lines_with_grep(words):
     return [int(row.split(":")[0]) for row in out.stdout.splitlines()]
 
 
+def test_the_name_of_the_file_is_in_the_title_and_in_the_run_log(start):
+    """The run log finds its gold standard by this name."""
+    async def check(app, pilot):
+        assert app.file_label == "long_sample.md" and app.base_title.startswith("long_sample.md")
+    log = start(["-f", SAMPLE], check)
+    assert log.name.endswith("_long_sample.jsonl")
+
+
 def test_every_result_is_tied_to_its_line(start):
     async def check(app, pilot):
         document = app.document
