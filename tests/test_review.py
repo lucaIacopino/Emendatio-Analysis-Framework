@@ -307,6 +307,76 @@ def test_a_section_without_errors_puts_the_cursor_on_its_heading():
     run(check, source)
 
 
+CHAPTERS = """Before any title, the datas.
+
+# One
+
+The results shows it.
+
+## One, second section
+
+Clean.
+
+# Two
+
+Clean.
+
+## Two, second section
+
+With a eror.
+
+# Three
+
+Nothing here.
+"""
+
+
+def test_chapters_with_ctrl_up_and_down():
+    """D-83: like the sections, one level above."""
+    async def check(app, pilot):
+        app.go_to(0)                                         # before the first title
+        await pilot.press("ctrl+down")
+        assert app.current == sid_of(app, "results shows")
+        await pilot.press("ctrl+down")                       # past the section of "One"
+        assert app.current == sid_of(app, "a eror")          # first error, in a section
+        await pilot.press("ctrl+down")                       # no errors: on the title
+        assert app.current is None and app.cursor == CHAPTERS.index("# Three")
+        await pilot.press("ctrl+down")                       # no more chapters
+        assert app.cursor == CHAPTERS.index("# Three")
+        await pilot.press("ctrl+up")
+        assert app.current == sid_of(app, "a eror")
+        await pilot.press("ctrl+up")                         # from inside a chapter: the one
+        assert app.current == sid_of(app, "results shows")   # before, like ↑ for sections
+        await pilot.press("ctrl+up", "ctrl+up")
+        assert app.current == sid_of(app, "datas")
+    run(check, CHAPTERS)
+
+
+def test_the_commands_for_the_chapters_are_there_only_if_they_can_act():
+    def shown(app):
+        return [(key, label) for action, key, label in app.available()
+                if action.startswith("chapter")]
+
+    async def several(app, pilot):
+        app.go_to(0)
+        assert shown(app) == [("^↓", "chapter")]             # in the first one
+        await pilot.press("ctrl+down")
+        assert shown(app) == [("^↑", ""), ("^↓", "chapter")]
+        await pilot.press("ctrl+down", "ctrl+down")
+        assert shown(app) == [("^↑", "chapter")]             # in the last one
+    run(several, CHAPTERS)
+
+    async def one(app, pilot):
+        cursor = app.cursor
+        assert shown(app) == []
+        said = []
+        app.notify = lambda message, **options: said.append(message)
+        await pilot.press("ctrl+down", "ctrl+up")
+        assert app.cursor == cursor and said == ["No other chapter in this direction."] * 2
+    run(one, "# One\n\nThe datas.\n\n## Section\n\nA eror.\n")
+    run(one, "The datas.\n\nWith a eror.\n", doc_format="txt")
+
+
 def test_a_resize_wraps_again_and_keeps_the_alignment():
     async def check(app, pilot):
         await pilot.resize_terminal(80, 30)

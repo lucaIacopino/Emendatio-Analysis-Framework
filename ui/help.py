@@ -7,12 +7,12 @@ from textual.containers import VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Label
 
-from ui.commands import COMMANDS, KEY_NAMES, MENUS
+from ui.commands import COMMANDS, MENUS, key_name
 from ui.looks import HIGHLIGHT
 
 
 def _keys(keys: str) -> str:
-    return " ".join(KEY_NAMES.get(k, k.replace("ctrl+", "Ctrl+")) for k in keys.split(","))
+    return " ".join(key_name(k, ctrl="Ctrl+") for k in keys.split(","))
 
 
 class HelpScreen(ModalScreen[None]):

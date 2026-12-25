@@ -258,6 +258,8 @@ class EmendatioApp(App):
             "step(-1)": (self._neighbour(-1, False) is not None, None),
             "section(1)": (self._section_stop(1) is not None, None),
             "section(-1)": (self._section_stop(-1) is not None, None),
+            "chapter(1)": (self._chapter_stop(1) is not None, None),
+            "chapter(-1)": (self._chapter_stop(-1) is not None, None),
             "toggle_numbers": (True, self.line_numbers),
             "summary_style('tree')": (True, self.summary_style == "tree"),
             "summary_style('list')": (True, self.summary_style == "list"),
@@ -274,7 +276,8 @@ class EmendatioApp(App):
                     for a in actions if states.get(a, (True, None))[0]]
 
         shown = usable("accept", "ignore", "edit", "goto_blocker", "revert")
-        for action, label in (("step", "error"), ("section", "section")):
+        for action, label in (("step", "error"), ("section", "section"),
+                              ("chapter", "chapter")):
             pair = usable(f"{action}(-1)", f"{action}(1)")
             shown += [(a, key, "") for a, key, _ in pair[:-1]]
             shown += [(a, key, label) for a, key, _ in pair[-1:]]
@@ -347,6 +350,15 @@ class EmendatioApp(App):
             parts = [(s.start, s.end) for s in self.structure.sections]
         else:
             parts = [(c.chunk.start, c.chunk.end) for c in self.document.chunks]
+        return self._stop(parts, step)
+
+    def _chapter_stop(self, step: int) -> tuple[int, int] | None:
+        """(start, end) of the next or previous chapter (None without headings:
+        the text is one chapter)."""
+        return self._stop([(c.start, c.end) for c in self.structure.chapters], step)
+
+    def _stop(self, parts: list[tuple[int, int]], step: int) -> tuple[int, int] | None:
+        """The part `step` places after the one where the cursor is, if there is one."""
         here = max((i for i, (start, _) in enumerate(parts) if start <= self.cursor), default=-1)
         target = here + step
         return parts[target] if 0 <= target < len(parts) else None
@@ -572,9 +584,15 @@ class EmendatioApp(App):
 
     def action_section(self, direction: int) -> None:
         """↑/↓: previous/next section, on its first error to decide (D-67)."""
-        stop = self._section_stop(direction)
+        self._go_to_part(self._section_stop(direction), "section")
+
+    def action_chapter(self, direction: int) -> None:
+        """Ctrl+↑/↓: previous/next chapter, on its first error to decide (D-83)."""
+        self._go_to_part(self._chapter_stop(direction), "chapter")
+
+    def _go_to_part(self, stop: tuple[int, int] | None, name: str) -> None:
         if stop is None:
-            self.notify("No other section in this direction.", timeout=2)
+            self.notify(f"No other {name} in this direction.", timeout=2)
             return
         self.go_to(stop[0])
         review = self.query_one(ReviewView)

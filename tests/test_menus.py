@@ -27,9 +27,9 @@ def analyzer(context, target):
         anchor_suggestions(target, found)
 
 
-def run(test, size=(120, 36), **options):
+def run(test, size=(120, 36), source=SOURCE, **options):
     async def main():
-        document = Document(SOURCE, chunk_document(SOURCE, 1, 200))
+        document = Document(source, chunk_document(source, 1, 200))
         app = EmendatioApp(document, "md", "t.md", "m", analyzer=analyzer, **options)
         async with app.run_test(size=size) as pilot:
             await app.workers.wait_for_complete()
@@ -171,6 +171,30 @@ def test_the_view_menu_shows_what_is_chosen():
     run(check)
 
 
+CHAPTERS = "# One\n\nThe results shows it.\n\n# Two\n\nThe datas is here.\n"
+
+
+def test_chapters_from_the_view_menu():
+    """D-83: with the mouse too, for the terminals that keep Ctrl+arrows."""
+    async def check(app, pilot):
+        await pilot.press("n")
+        await choose(app, pilot, "View", "chapter(1)")
+        assert app.current == 1
+        await pilot.click(title_of("View"))
+        await pilot.pause()
+        options = app.screen.query_one(OptionList).options
+        following, before = [o for o in options if "chapter" in str(o.prompt)]
+        assert str(following.prompt).endswith("^↓ ") and following.disabled
+        assert str(before.prompt).endswith("^↑ ") and not before.disabled
+        await pilot.press("ctrl+up")                           # its key, in the open menu
+        await pilot.pause()
+        await pilot.pause()
+        assert app.current == 0 and not isinstance(app.screen, MenuScreen)
+        await click_command(app, pilot, "^↓ chapter")
+        assert app.current == 1
+    run(check, source=CHAPTERS)
+
+
 def test_every_menu_is_inside_a_small_terminal():
     async def check(app, pilot):
         for index in range(len(MENUS)):
@@ -234,6 +258,7 @@ def test_help_lists_every_key():
         for command in COMMANDS.values():
             if command.key and command.action != "menu":
                 assert command.label.rstrip("…") in text
+        assert "Ctrl+↓    Next chapter" in text and "Ctrl+r" in text and "→ l" in text
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, HelpScreen)

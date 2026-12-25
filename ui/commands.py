@@ -40,6 +40,9 @@ COMMANDS = {command.action: command for command in [
     Command("summary_style('tree')", "Error summary: tree"),
     Command("summary_style('list')", "Error summary: list"),
     Command("toggle_summary_style", "Switch tree / list", "t"),
+    # (some terminals and desktops keep Ctrl+arrows for themselves: the menu always works)
+    Command("chapter(1)", "Next chapter", "ctrl+down"),
+    Command("chapter(-1)", "Previous chapter", "ctrl+up"),
     # Analysis: one application, two modes (D-65)
     Command("mode('chunk')", "Chunk mode"),
     Command("mode('document')", "Document mode (not available yet)"),
@@ -57,7 +60,7 @@ MENUS: list[tuple[str, list[str | None]]] = [
     ("Review", ["accept", "ignore", "edit", "revert", "goto_blocker", SEPARATOR,
                 "next", "previous", "step(1)", "step(-1)", "section(1)", "section(-1)"]),
     ("View", ["toggle_numbers", SEPARATOR, "summary_style('tree')", "summary_style('list')",
-              "toggle_summary_style"]),
+              "toggle_summary_style", SEPARATOR, "chapter(1)", "chapter(-1)"]),
     ("Analysis", ["reanalyze", SEPARATOR, "mode('chunk')", "mode('document')"]),
     ("Settings", ["settings"]),
     ("Help", ["help"]),
@@ -72,7 +75,12 @@ def key_variants(keys: str) -> str:
     return ",".join(f"{key},{key.upper()}" if len(key) == 1 else key for key in keys.split(","))
 
 
+def key_name(key: str, ctrl: str) -> str:
+    """One key as it is shown to the user; `ctrl` is how the Ctrl key is written."""
+    plain = key.removeprefix("ctrl+")
+    return ("" if plain == key else ctrl) + KEY_NAMES.get(plain, plain)
+
+
 def key_label(keys: str) -> str:
-    """The first key of a command as it is shown to the user: ctrl+r -> ^r."""
-    key = keys.split(",")[0]
-    return KEY_NAMES.get(key, key.replace("ctrl+", "^"))
+    """The first key of a command, short: ctrl+r -> ^r, ctrl+down -> ^↓."""
+    return key_name(keys.split(",")[0], ctrl="^")
