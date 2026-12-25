@@ -1,4 +1,4 @@
-"""The external editor in the app (D-68, D-76, D-77): choice, session, new text."""
+"""The external editor in the app (D-68, D-76, D-77, D-79): choice, session, new text, undo."""
 
 import asyncio
 import os
@@ -212,6 +212,71 @@ def test_a_changed_part_is_analyzed_again_and_the_rest_stays(session):
         await pilot.press("r")                                              # and revertible
         assert "The results shows it." in pane_text(app)
     run(check)
+
+
+def test_u_undoes_the_edit_and_then_the_decisions(session):
+    async def check(app, pilot, analyzer):
+        await pilot.press("n", "a")                          # "shows" accepted
+        before, rows = pane_text(app), summary_text(app)
+        session.write = lambda text: "New first line.\n\n" + text.replace("datas", "numbers")
+        await pilot.press("x")
+        await settle(app, pilot)
+        assert "L9   eror" not in summary_text(app) and "datas" not in " ".join(summary_text(app))
+        session.write = lambda text: text.replace("last", "final")
+        await pilot.press("x")
+        await settle(app, pilot)
+        analyzer.calls.clear()
+        await pilot.press("U")                               # the second edit, Caps Lock too
+        assert "The eror is last." in pane_text(app) and "numbers" in pane_text(app)
+        assert "undone" in app.notes[-1]
+        await pilot.press("u")                               # the first one
+        assert pane_text(app) == before and summary_text(app) == rows
+        assert app.query_one("#text").document is app.document
+        await settle(app, pilot)
+        assert analyzer.calls == []                          # its analysis came back with it
+        await pilot.press("u")                               # the decision
+        assert pane_text(app) == SOURCE.rstrip("\n")
+        await pilot.press("u")
+        assert app.notes[-1] == "Nothing to undo."
+    run(check)
+
+
+def test_the_column_titles_follow_the_width_of_the_line_numbers(session):
+    async def check(app, pilot, analyzer):
+        def columns():
+            row = app.query_one("#text").render_line(0).text
+            return str(app.query_one("#titles").render()).index("│"), row.index("│")
+        session.write = lambda text: "More.\n\n" * 50 + text       # three digits, not one
+        await pilot.press("x")
+        assert columns()[0] == columns()[1]
+        await pilot.press("u")
+        assert columns()[0] == columns()[1]
+    run(check)
+
+
+def test_undoing_an_edit_while_its_new_part_is_analyzed(session):
+    """The answer about the undone text is thrown away, and the rest is still analyzed."""
+    waiting, go_on = threading.Event(), threading.Event()
+
+    class Slow(Analyzer):
+        def __call__(self, context, target):
+            if "numbers" in target:
+                waiting.set()
+                go_on.wait(10)
+            return super().__call__(context, target)
+
+    async def check(app, pilot, analyzer):
+        rows = summary_text(app)
+        session.write = lambda text: text.replace("datas", "numbers")
+        await pilot.press("x")
+        while not waiting.is_set():
+            await pilot.pause(0.01)
+        await pilot.press("u")
+        go_on.set()
+        await settle(app, pilot)
+        assert summary_text(app) == rows and pane_text(app) == SOURCE.rstrip("\n")
+        assert not app.queue and not app.analysis_running and app.document.stale_chunks() == []
+    run(check, analyzer=Slow())
 
 
 def test_the_structure_follows_the_new_text(session):

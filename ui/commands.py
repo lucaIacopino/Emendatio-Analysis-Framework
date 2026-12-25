@@ -21,7 +21,7 @@ COMMANDS = {command.action: command for command in [
     Command("save", "Save", "s", "save"),
     Command("quit", "Quit", "q", "quit"),
     # Edit
-    Command("undo", "Undo last decision", "u", "undo"),
+    Command("undo", "Undo", "u", "undo"),
     Command("editor", "Open in external editor…", "x", "editor"),
     # Review
     Command("accept", "Accept", "a", "accept"),

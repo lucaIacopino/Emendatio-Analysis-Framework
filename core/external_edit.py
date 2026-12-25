@@ -1,4 +1,4 @@
-"""A new version of the text, written in an external editor (D-68, D-76, D-77).
+"""A new version of the text, written in an external editor (D-68, D-76, D-77, D-79).
 
 The editor receives the *current* text (accepted corrections included) and may
 change anything. `apply_external_edit` compares the two versions, line by line
@@ -17,6 +17,10 @@ Document:
 To keep the decisions revertible, the reference text of the new document has
 the original words where a kept correction is applied: as before, reference
 text + applied corrections = current text.
+
+The edit goes on the undo stack as a difference: the changed lines before and
+after, and the suggestions of the chunks that were cut again. No copy of the
+text is kept; `undo_external_edit` applies the difference backwards.
 """
 
 import re
@@ -28,7 +32,8 @@ from typing import Callable
 
 from core.chunking import Chunk, code_spans
 from core.current import CurrentText
-from core.document import APPLIED, ChunkItem, Document, SuggestionItem, effective_edit
+from core.document import (APPLIED, ChunkItem, Document, DocumentError, SuggestionItem,
+                           effective_edit)
 from core.lines import LineIndex
 
 Chunker = Callable[[str], list[Chunk]]
@@ -381,8 +386,7 @@ def apply_external_edit(document: Document, new_text: str,
         kept -= lost        # an applied one that has no place any more: only its words stay
 
     result = _build(document, source, chunks, places)
-    result.continue_from(document, [entry for entry in document._undo
-                                    if entry.suggestion_id in result.suggestions])
+    result.continue_from(document, [*document._undo, _difference(document, result, chunks)])
     first = next(i for i, (a, b) in enumerate(zip(current.text + "\0", new_text + "\0"))
                  if a != b)
     position = CurrentText(result).to_reference(min(first, len(new_text)))
@@ -455,3 +459,95 @@ def _build(document: Document, source: str, chunks: list[tuple[Chunk, ChunkItem 
         if item.context_used is not None and item.context_used != new.context_for(item.chunk.id):
             item.stale = True
     return new
+
+
+# --- undoing an external edit (D-79) ---------------------------------------------------
+@dataclass(frozen=True)
+class _Hunk:
+    """Lines of the reference text changed by an edit (without their newlines)."""
+
+    line: int                   # where they are in the new text, 0-based
+    before: list[str]
+    after: list[str]
+
+
+@dataclass(frozen=True)
+class _Analysis:
+    """What was known about a chunk that was cut again, its decisions included."""
+
+    item: ChunkItem             # without its text
+    suggestions: list[SuggestionItem]
+
+
+@dataclass(frozen=True)
+class ExternalEdit:
+    """An edit on the undo stack: only what is needed to go back."""
+
+    hunks: list[_Hunk]
+    # the old chunks: kind, start, end, and the chunk that is the same in the new
+    # document or, if it was cut again, its analysis
+    chunks: list[tuple[str, int, int, int | _Analysis]]
+
+
+def _difference(old: Document, new: Document,
+                chunks: list[tuple[Chunk, ChunkItem | None]]) -> ExternalEdit:
+    """What to keep to go back from `new` to `old`."""
+    before, after = old.source.split("\n"), new.source.split("\n")
+    hunks, i, j = [], 0, 0
+    for a, b, n in unchanged_runs(before, after) + [(len(before), len(after), 0)]:
+        if i < a or j < b:
+            hunks.append(_Hunk(j, before[i:a], after[j:b]))
+        i, j = a + n, b + n
+    same = {id(item): chunk.id for chunk, item in chunks if item is not None}
+    layout = []
+    for item in old.chunks:
+        c = item.chunk
+        layout.append((c.kind, c.start, c.end, same.get(id(item), _Analysis(
+            replace(item, chunk=None, suggestion_ids=[]),
+            [old.suggestions[sid] for sid in item.suggestion_ids]))))
+    return ExternalEdit(hunks, layout)
+
+
+def undo_external_edit(document: Document) -> EditResult:
+    """The document before the last edit: its text, its lines, and the suggestions the
+    edit had removed, with their decisions.
+
+    What the application did meanwhile in the parts that go back is lost (it was
+    about words that are no longer there); the other parts stay as they are now.
+    """
+    edit = document.next_undo
+    if not isinstance(edit, ExternalEdit):
+        raise DocumentError("the last action is not an edit made in the external editor")
+    lines = document.source.split("\n")
+    for hunk in reversed(edit.hunks):                       # from the end: numbers stay valid
+        lines[hunk.line:hunk.line + len(hunk.after)] = hunk.before
+    source = "\n".join(lines)
+
+    result = Document(source, [Chunk(i, kind, start, end, source[start:end])
+                               for i, (kind, start, end, _) in enumerate(edit.chunks)])
+    for item, (*_, known) in zip(result.chunks, edit.chunks):
+        if isinstance(known, _Analysis):
+            old, suggestions = known.item, known.suggestions
+        else:
+            old = document.chunks[known]
+            suggestions = [document.suggestions[sid] for sid in old.suggestion_ids]
+        item.state = "pending" if old.state == "analyzing" else old.state
+        item.context_used, item.error, item.edited = old.context_used, old.error, old.edited
+        for s in suggestions:
+            item.suggestion_ids.append(s.id)
+            result.suggestions[s.id] = replace(s, chunk_id=item.chunk.id)
+    for item in result.chunks:
+        item.stale = (item.edited and item.state != "pending") or (
+            item.context_used is not None
+            and item.context_used != result.context_for(item.chunk.id))
+    position = next(i for i, entry in enumerate(document._undo) if entry is edit)
+    result.continue_from(document, document._undo[:position])
+    first = next((i for i, (a, b) in enumerate(zip(document.source + "\0", source + "\0"))
+                  if a != b), 0)
+    return EditResult(
+        result,
+        changed=[item.chunk.id for item, (*_, known) in zip(result.chunks, edit.chunks)
+                 if isinstance(known, _Analysis) and item.chunk.kind == "text"
+                 and (item.edited or item.state == "pending")],
+        removed=[sid for sid in document.suggestions if sid not in result.suggestions],
+        first_change=min(first, len(source)))

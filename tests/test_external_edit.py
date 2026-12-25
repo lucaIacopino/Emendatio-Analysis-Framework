@@ -1,4 +1,4 @@
-"""The text after an external editor (D-68, D-76, D-77), without the interface."""
+"""The text after an external editor (D-68, D-76, D-77, D-79), without the interface."""
 
 import random
 import re
@@ -9,8 +9,8 @@ import pytest
 from core.anchor import Anchor, anchor_suggestions
 from core.chunking import chunk_document, code_spans
 from core.document import Document, DocumentError
-from core.external_edit import (_Unchanged, _unchanged_words, apply_external_edit, own_words,
-                                unchanged_runs)
+from core.external_edit import (ExternalEdit, _Unchanged, _unchanged_words, apply_external_edit,
+                                own_words, undo_external_edit, unchanged_runs)
 from llm.schema import AnalysisResult, Suggestion
 
 SOURCE = """# Title
@@ -55,9 +55,9 @@ def originals(document):
 
 
 def undo_decisions(document):
-    """Undo everything; the ids, in order."""
+    """Undo everything after the last edit in the editor; the ids, in order."""
     undone = []
-    while document.can_undo:
+    while document.can_undo and not isinstance(document.next_undo, ExternalEdit):
         undone.append(document.undo())
     return undone
 
@@ -159,7 +159,7 @@ def test_a_word_changed_elsewhere_in_the_line_keeps_every_decision():
         assert e.text == old.text
     new.accept(ids[3])
     assert "The analysis show strong evidence" in new.corrected_text()
-    assert undo_decisions(new) == [ids[3], ids[1], ids[0]]
+    assert undo_decisions(new) == [ids[3]]
 
 
 def test_only_the_suggestion_whose_word_changed_is_removed():
@@ -556,10 +556,14 @@ def test_random_edits_keep_every_promise(seed):
                     (new.source[b.start:b.end], b.text)
             assert sorted(new.suggestions) == sorted(set(document.suggestions)
                                                      - set(result.removed))
-            # 4. every chunk is analyzed, or asks to be
+            # 4. every chunk is analyzed, or asks to be; what is not cut again loses nothing
             for item in new.chunks:
                 if item.chunk.id in result.changed:
                     assert item.state == "pending" or (item.stale and item.edited)
+            for item, (*_, known) in zip(document.chunks, new.next_undo.chunks):
+                if isinstance(known, int):
+                    assert new.chunks[known].suggestion_ids == item.suggestion_ids
+                    assert new.chunks[known].chunk.text == item.chunk.text
             # 5. without the corrections, the text is the reference text
             for s in list(new.suggestions):
                 if new.suggestions[s].state not in ("pending", "unanchored"):
@@ -636,3 +640,134 @@ def test_a_long_text_written_again_is_compared_quickly():
     start = time.perf_counter()
     _Unchanged(old, new)
     assert time.perf_counter() - start < 5
+
+
+# --- undoing an edit (D-79) -------------------------------------------------------------------------
+def snapshot(document):
+    """Everything the user sees or can do, except what depends on the undo itself."""
+    return (document.source, document.corrected_text(),
+            [(c.chunk, c.state, c.stale, c.edited, c.error, c.context_used, c.suggestion_ids)
+             for c in document.chunks],
+            {i: (s.chunk_id, s.suggestion, s.anchor, s.state, s.edited_text, s.pinned)
+             for i, s in document.suggestions.items()})
+
+
+def test_undo_brings_back_text_lines_and_removed_suggestions():
+    document, ids = example()
+    before = snapshot(document)
+    text = document.corrected_text().replace("# Title\n", "# Title\n\nA new paragraph.\n") \
+        .replace("shows", "gives").replace("we present", "we introduce")
+    new = apply_external_edit(document, text, chunker).document
+    assert states(new, ids) == [None, "rejected", "pending", None]
+    back = undo_external_edit(new)
+    assert snapshot(back.document) == before
+    assert states(back.document, ids) == ["accepted", "rejected", "pending", "pending"]
+    assert back.document.suggestion_lines(ids[3]) == (9, 9)
+    assert back.changed == [] and back.document.source[back.first_change:].startswith("Intro line")
+    assert back.document.undo() == ids[1]               # then the decisions before the edit
+    assert back.document.undo() == ids[0]
+    assert not back.document.can_undo and back.document.corrected_text() == EXAMPLE
+
+
+def test_the_undo_stack_keeps_only_the_difference():
+    """A long text, one changed line: nothing else of the text is stored."""
+    source = "\n\n".join(f"Paragraph number {n} with an eror." for n in range(500)) + "\n"
+    document = make(source)
+    new = edit(document, "number 250 with", "number 250, with").document
+    entry = new.next_undo
+    [hunk] = entry.hunks
+    assert (hunk.line, hunk.before, hunk.after) == (
+        500, ["Paragraph number 250 with an eror."], ["Paragraph number 250, with an eror."])
+    kept = [known for *_, known in entry.chunks if not isinstance(known, int)]
+    assert len(kept) == 1 and kept[0].item.chunk is None and len(kept[0].suggestions) == 1
+
+
+def test_edits_are_undone_one_at_a_time():
+    document, ids = example()
+    snapshots = [snapshot(document)]
+    for old, new in (("clear", "strong"), ("two weeks", "three weeks"), ("# Title", "# New")):
+        document = edit(document, old, new).document
+        snapshots.append(snapshot(document))
+    document.accept(ids[2])                             # a decision after the last one
+    with pytest.raises(DocumentError):
+        undo_external_edit(document)                    # the decision comes first
+    assert document.undo() == ids[2]
+    with pytest.raises(DocumentError):
+        document.undo()                                 # and now the edit
+    for expected in reversed(snapshots[:-1]):
+        document = undo_external_edit(document).document
+        assert snapshot(document) == expected
+    assert undo_decisions(document) == [ids[1], ids[0]] and not document.can_undo
+
+
+def test_undo_after_the_new_analysis_of_the_changed_part():
+    """What the model found meanwhile in the changed part goes away with it."""
+    document, ids = example()
+    before = snapshot(document)
+    result = edit(document, "analysis shows clear", "analysis gives clear")
+    new, [changed] = result.document, result.changed
+    analyze(new, changed, {"presents": "present", "gives": "give"})     # S2, S3 not proposed
+    assert states(new, ids) == ["accepted", None, None, None]
+    new.accept(sid(new, "gives"))
+    assert undo_decisions(new) == [sid(new, "gives")]
+    back = undo_external_edit(new).document
+    assert snapshot(back) == before
+    assert undo_decisions(back) == [ids[1], ids[0]]     # their decisions can be undone again
+
+
+def test_undo_keeps_what_happened_in_the_other_parts():
+    """A chunk that did not change is not put back to how it was."""
+    document = make()
+    eror, last = sid(document, "eror"), len(document.chunks) - 1
+    new = edit(document, "The datas is two.", "The numbers is two.").document
+    new.accept(eror)
+    analyze(new, 2)                                     # same answer: the decision stays
+    new.set_error(last, "timeout")
+    assert undo_decisions(new) == [eror]
+    new.accept(eror)
+    new._undo.pop()                                     # as if it could not be undone
+    back = undo_external_edit(new).document
+    assert back.suggestions[eror].state == "accepted"
+    assert back.chunks[last].state == "error"
+    assert "The datas is two." in back.source and "The error is three." in back.corrected_text()
+
+
+def test_parts_never_analyzed_are_asked_for_again():
+    document = Document(SOURCE, chunker(SOURCE))
+    document.set_analyzing(1)
+    new = edit(document, "The datas is two.", "x").document
+    back = undo_external_edit(new)
+    assert back.document.chunks[1].state == "pending" and back.changed == [1]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_random_edits_are_undone_exactly(seed):
+    rng = random.Random(seed)
+    cut = lambda t: chunk_document(t, 3, 12)
+    for _ in range(300):
+        document = random_document(rng)
+        snapshots = []
+        for _ in range(rng.randint(1, 3)):
+            text = document.corrected_text()
+            words = text.split(" ")
+            for _ in range(rng.randint(1, 3)):
+                k = rng.randrange(len(words))
+                words[k] = rng.choice(["", "new", words[k] + "\n\nmore", "```\n" + words[k],
+                                       words[k] + ",", words[k][1:]])
+            result = apply_external_edit(document, " ".join(words), cut)
+            if result is None:
+                continue
+            snapshots.append(snapshot(document))
+            document = result.document
+            for i in result.changed:                    # the changed parts, analyzed again
+                if rng.random() < 0.5:
+                    analyze(document, i, {"alpha": "ALPHA", "the": "The"})
+            decide(rng, document)
+        for expected in reversed(snapshots):
+            undo_decisions(document)
+            document = undo_external_edit(document).document
+            assert document.corrected_text() == expected[1]
+            assert document.source == expected[0]
+            assert snapshot(document)[3] == expected[3]
+            assert [(c.chunk, c.state, c.stale) for c in document.chunks] == \
+                [(chunk, state, stale) for chunk, state, stale, *_ in expected[2]]

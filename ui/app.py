@@ -28,7 +28,8 @@ from textual.widgets import Header, Static
 from core.anchor import Anchor
 from core.chunking import chunk_document
 from core.document import Document, DocumentError, save_corrected
-from core.external_edit import Chunker, apply_external_edit
+from core.external_edit import (Chunker, EditResult, ExternalEdit, apply_external_edit,
+                                undo_external_edit)
 from core.structure import Structure
 from llm.analyze import AnalysisError, ProviderError
 from llm.schema import AnalysisResult
@@ -522,6 +523,11 @@ class EmendatioApp(App):
         self.push_screen(EditScreen(s.suggestion.original, s.suggestion.replacement), done)
 
     def action_undo(self) -> None:
+        """u: the last thing done, a decision or an edit in the external editor (D-79)."""
+        if isinstance(self.document.next_undo, ExternalEdit):
+            again = self.show_document(undo_external_edit(self.document))
+            self.notify("Edit made in the external editor undone." + again, timeout=5)
+            return
         sid = self.document.undo()
         if sid is None:
             self.notify("Nothing to undo.", timeout=2)
@@ -602,6 +608,15 @@ class EmendatioApp(App):
         if result is None:
             self.notify(f"No changes from {name}.", timeout=3)
             return
+        again = self.show_document(result)
+        message = f"Text updated from {name}."
+        if result.removed:
+            message += f" {len(result.removed)} suggestion(s) on the changed words removed."
+        self.notify(message + again, timeout=5)
+
+    def show_document(self, result: EditResult) -> str:
+        """Put a new document in place of the current one and analyze what changed;
+        returns what to tell the user about the analysis."""
         interrupted = self.analysis_running         # also what was still to do goes on
         self.document = result.document
         self.structure = Structure(self.document.source, self.doc_format)
@@ -614,16 +629,13 @@ class EmendatioApp(App):
             self.set_current(self.current)
         else:
             self.go_to(self.cursor)
-        message = f"Text updated from {name}."
-        if result.removed:
-            message += f" {len(result.removed)} suggestion(s) on the changed words removed."
-        if self.analyzer is not None:
-            waiting = [i for i, c in enumerate(self.document.chunks)
-                       if interrupted and c.state == "pending"]
-            self.request_analysis([*result.changed, *waiting])
-            if result.changed:
-                message += f" Analyzing {len(result.changed)} changed part(s) again."
-        self.notify(message, timeout=5)
+        self.fit_titles()                           # line numbers may have one digit more
+        if self.analyzer is None:
+            return ""
+        waiting = [i for i, c in enumerate(self.document.chunks)
+                   if interrupted and c.state == "pending"]
+        self.request_analysis([*result.changed, *waiting])
+        return f" Analyzing {len(result.changed)} changed part(s) again." if result.changed else ""
 
     def action_goto_blocker(self) -> None:
         blockers = self.document.blocked_by(self.current) if self.current is not None else []
