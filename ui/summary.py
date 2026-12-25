@@ -24,7 +24,7 @@ from core.document import Document
 from core.structure import Structure
 
 SUMMARY_STYLES = ("tree", "list")
-SUMMARY_NAME = "Error summary"          # provisional name (D-67, D-75)
+SUMMARY_NAME = "Error summary"
 
 
 @dataclass(frozen=True)
