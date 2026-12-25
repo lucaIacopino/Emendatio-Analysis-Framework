@@ -15,6 +15,7 @@ from llm.config import load_config
 from llm.keys import find_api_key, keys_path
 from llm.providers import select_provider
 from llm.schema import AnalysisResult
+from tests.ui_helpers import side_text
 from ui.app import EmendatioApp
 from ui.settings import KeyScreen, SettingsScreen, load_user_settings
 
@@ -197,7 +198,7 @@ def test_stop_hint_depends_on_the_reason(home, kind, words):
         raise ProviderError("problem", kind)
 
     async def check(app, pilot):
-        details = str(app.query_one("#details").render())
+        details = side_text(app)
         assert words in details and "Ctrl+R" in details
     run(check, analyzer=analyzer)
 

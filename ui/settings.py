@@ -1,5 +1,5 @@
-"""User settings chosen inside the app: look and mode (C-09, D-52), provider,
-model and API keys (D-54, D-55).
+"""User settings chosen inside the app: look and mode (C-09, D-52), view options
+(D-75), provider, model and API keys (D-54, D-55).
 
 They are saved per user, in $XDG_CONFIG_HOME/emendatio/settings.toml
 (default ~/.config/emendatio/settings.toml), and read after
@@ -21,10 +21,12 @@ from textual.widgets import Button, Input, Label, RadioButton, RadioSet, Select
 from core.userdir import user_config_dir
 from llm.analyze import ProviderError, list_models
 from llm.keys import find_api_key, keys_path, needs_key, save_api_key
-from llm.providers import ProviderConfigError, profile_names, select_provider
+from llm.providers import ProviderConfigError, profile_names
 from ui.looks import LOOKS, MODES
+from ui.summary import SUMMARY_STYLES
 
-USER_KEYS = ("look", "mode")          # the only keys a user may override
+# The only [ui] keys a user may override, with the type of their value.
+USER_KEYS = {"look": str, "mode": str, "line_numbers": bool, "summary": str}
 
 
 def user_settings_path() -> Path:
@@ -53,26 +55,61 @@ def ui_preferences(config: dict, settings: dict) -> dict:
     """
     merged = dict(config.get("ui", {}))
     user = settings.get("ui", {})
-    merged.update({key: user[key] for key in USER_KEYS if isinstance(user.get(key), str)})
+    merged.update({key: user[key] for key, kind in USER_KEYS.items()
+                   if isinstance(user.get(key), kind)})
     return merged
 
 
-def save_user_settings(look: str, mode: str, path: Path | None = None,
-                       provider: str | None = None, model: str | None = None) -> Path:
-    """Write the user settings file (creating its folder).
+def view_options(ui: dict) -> tuple[bool, str]:
+    """Line numbers and presentation of the summary from [ui]; an unknown value
+    gives the default (they are only preferences: the app always starts)."""
+    summary = str(ui.get("summary", "")).strip().lower()
+    return ui.get("line_numbers", True) is not False, \
+        summary if summary in SUMMARY_STYLES else SUMMARY_STYLES[0]
 
-    [ui] look/mode are preferences (D-52); [llm] provider/model are the model
-    chosen in the app (D-55). Keys are never written here (keys.toml, D-54).
+
+def update_user_settings(changes: dict[str, dict], path: Path | None = None) -> Path:
+    """Change some values of the user settings file and keep all the others.
+
+    `changes` = {table: {key: value}}. An unreadable file is replaced: it was
+    already ignored, with a warning, when the app started.
     """
     path = path or user_settings_path()
+    settings, _ = load_user_settings(path)
+    for table, values in changes.items():
+        settings[table] = {**settings.get(table, {}), **values}
+    lines = ["# Emendatio user settings (written by the app, Settings: o)"]
+    for table, values in settings.items():
+        if isinstance(values, dict):
+            # json.dumps of a plain string, number or boolean is also valid TOML
+            lines += [f"[{table}]"] + [f"{key} = {json.dumps(value, ensure_ascii=False)}"
+                                       for key, value in values.items()] + [""]
     path.parent.mkdir(parents=True, exist_ok=True)
-    # json.dumps of a plain string is also a valid TOML string
-    text = ("# Emendatio user settings (written by the app, Settings: o)\n"
-            f"[ui]\nlook = {json.dumps(look)}\nmode = {json.dumps(mode)}\n")
-    if provider:
-        text += f"\n[llm]\nprovider = {json.dumps(provider)}\nmodel = {json.dumps(model or '')}\n"
-    path.write_text(text, encoding="utf-8")
+    path.write_text("\n".join(lines), encoding="utf-8")
     return path
+
+
+def save_user_settings(look: str, mode: str, path: Path | None = None,
+                       provider: str | None = None, model: str | None = None,
+                       **view) -> Path:
+    """Save what is chosen in the Settings dialog.
+
+    [ui] holds the preferences (D-52, D-75); [llm] provider/model are the model
+    chosen in the app (D-55). Keys are never written here (keys.toml, D-54).
+    """
+    changes = {"ui": {"look": look, "mode": mode, **view}}
+    if provider:
+        changes["llm"] = {"provider": provider, "model": model or ""}
+    return update_user_settings(changes, path)
+
+
+def save_view_settings(line_numbers: bool, summary: str) -> str | None:
+    """Keep the options changed from the View menu; returns the problem, if any."""
+    try:
+        update_user_settings({"ui": {"line_numbers": line_numbers, "summary": summary}})
+    except OSError as error:
+        return f"Could not save the settings: {error}"
+    return None
 
 
 def key_status(name: str, profile: dict) -> str:
@@ -150,7 +187,7 @@ class KeyScreen(ModalScreen[bool]):
 
 
 class SettingsScreen(ModalScreen[bool]):
-    """Choose look and mode with a live preview; Save keeps it, Cancel restores."""
+    """Look and view options with a live preview; Save keeps them, Cancel restores."""
 
     DEFAULT_CSS = """
     SettingsScreen { align: center middle; }
@@ -160,6 +197,8 @@ class SettingsScreen(ModalScreen[bool]):
     #settings-box > Label { width: 100%; }
     #settings-box .row { height: auto; margin-bottom: 1; }
     #settings-box .row Label { padding: 0 1 0 0; }
+    #settings-box .choice { width: 1fr; height: auto; }
+    #settings-box .choice RadioSet { margin-bottom: 0; }
     #model-input { width: 1fr; }
     #model-list { width: 100%; margin-bottom: 1; }
     #settings-buttons { height: auto; }
@@ -169,11 +208,11 @@ class SettingsScreen(ModalScreen[bool]):
 
     def __init__(self):
         super().__init__()
-        self.before = None             # (look, mode) to restore on Cancel
+        self.before = None             # what to restore on Cancel
 
     def compose(self) -> ComposeResult:
         app = self.app
-        self.before = (app.look.name, app.mode)
+        self.before = (app.look.name, app.mode, app.line_numbers, app.summary_style)
         with VerticalScroll(id="settings-box"):
             yield Label("[b]Settings[/b] · changes are shown at once")
             yield Label("Look")
@@ -181,17 +220,31 @@ class SettingsScreen(ModalScreen[bool]):
                 for name, look in LOOKS.items():
                     yield RadioButton(f"{name:<7} {look.description}", name=name,
                                       id=f"look-{name}", value=name == app.look.name)
-            yield Label("Mode")
-            with RadioSet(id="mode-set"):
-                for mode in MODES:
-                    yield RadioButton(mode, name=mode, id=f"mode-{mode}",
-                                      value=mode == app.mode)
+            with Horizontal(classes="row"):
+                yield from self.compose_choice("Mode", "mode", MODES, app.mode)
+                yield from self.compose_choice("Error summary", "summary", SUMMARY_STYLES,
+                                               app.summary_style)
+                yield from self.compose_choice("Line numbers", "numbers", ("on", "off"),
+                                               "on" if app.line_numbers else "off")
             if app.config is not None:
                 yield from self.compose_model()
             yield Label(f"[dim]Save writes {user_settings_path()}[/dim]")
             with Horizontal(id="settings-buttons"):
                 yield Button("Save (s)", id="settings-save", compact=True)
                 yield Button("Cancel (c)", id="settings-cancel", compact=True)
+
+    @staticmethod
+    def compose_choice(title: str, name: str, values, current: str) -> ComposeResult:
+        """A titled group of radio buttons: #<name>-set, #<name>-<value>."""
+        with Vertical(classes="choice"):
+            yield Label(title)
+            with RadioSet(id=f"{name}-set"):
+                for value in values:
+                    yield RadioButton(value, name=value, id=f"{name}-{value}",
+                                      value=value == current)
+
+    def chosen(self, name: str) -> str:
+        return self.query_one(f"#{name}-set", RadioSet).pressed_button.name
 
     # --- model section (D-55) ---------------------------------------------------
     def compose_model(self) -> ComposeResult:
@@ -218,9 +271,6 @@ class SettingsScreen(ModalScreen[bool]):
     def on_mount(self) -> None:
         if self.app.config is not None:
             self.show_provider(self.app.config["llm"]["provider"], keep_model=True)
-
-    def chosen_provider(self) -> str:
-        return self.query_one("#provider-set", RadioSet).pressed_button.name
 
     def show_provider(self, name: str, keep_model: bool = False) -> None:
         """Model field, model list and key status for the provider just chosen."""
@@ -254,7 +304,7 @@ class SettingsScreen(ModalScreen[bool]):
     def key_saved(self, saved: bool | None) -> None:
         if saved:
             self.refresh_provider_labels()
-            self.show_provider(self.chosen_provider(), keep_model=True)
+            self.show_provider(self.chosen("provider"), keep_model=True)
 
     def refresh_provider_labels(self) -> None:
         llm = self.app.config["llm"]
@@ -264,13 +314,14 @@ class SettingsScreen(ModalScreen[bool]):
                 f"{key_status(name, llm[name])}"
 
     def on_radio_set_changed(self, event: RadioSet.Changed) -> None:
-        """Live preview of the look; the provider only updates its fields."""
+        """Live preview of look and view; the provider only updates its fields."""
         if event.radio_set.id == "provider-set":
             self.show_provider(event.pressed.name)
             return
-        look = self.query_one("#look-set", RadioSet).pressed_button.name
-        mode = self.query_one("#mode-set", RadioSet).pressed_button.name
-        self.app.apply_look(look, mode)
+        if event.radio_set.id in ("look-set", "mode-set"):
+            self.app.apply_look(self.chosen("look"), self.chosen("mode"))
+        else:
+            self.app.set_view(self.chosen("numbers") == "on", self.chosen("summary"))
 
     def on_key(self, event) -> None:
         if isinstance(self.focused, Input):
@@ -283,14 +334,14 @@ class SettingsScreen(ModalScreen[bool]):
             self.action_cancel()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        event.stop()                                 # not a toolbar button of the app
+        event.stop()                                 # not a command of the app
         button = event.button.id
         if button == "settings-save":
             self.action_save()
         elif button == "settings-list-models":
-            self.fetch_models(self.chosen_provider())
+            self.fetch_models(self.chosen("provider"))
         elif button == "settings-set-key":
-            name = self.chosen_provider()
+            name = self.chosen("provider")
             variable = self.app.config["llm"][name].get("api_key_env", "")
             self.app.push_screen(KeyScreen(name, variable), self.key_saved)
         else:
@@ -299,7 +350,7 @@ class SettingsScreen(ModalScreen[bool]):
     def action_save(self) -> None:
         provider = model = None
         if self.app.config is not None:
-            provider = self.chosen_provider()
+            provider = self.chosen("provider")
             model = self.query_one("#model-input", Input).value.strip()
             try:
                 self.app.set_provider(provider, model)
@@ -312,7 +363,9 @@ class SettingsScreen(ModalScreen[bool]):
                                 "or the analysis will stop.", severity="warning", timeout=8)
         try:
             path = save_user_settings(self.app.look.name, self.app.mode,
-                                      provider=provider, model=model)
+                                      provider=provider, model=model,
+                                      line_numbers=self.app.line_numbers,
+                                      summary=self.app.summary_style)
         except OSError as error:
             self.app.notify(f"Could not save the settings: {error}", severity="error",
                             timeout=8)
@@ -321,5 +374,7 @@ class SettingsScreen(ModalScreen[bool]):
         self.dismiss(True)
 
     def action_cancel(self) -> None:
-        self.app.apply_look(*self.before)
+        look, mode, line_numbers, summary = self.before
+        self.app.apply_look(look, mode)
+        self.app.set_view(line_numbers, summary)
         self.dismiss(False)

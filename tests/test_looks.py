@@ -6,8 +6,10 @@ import pytest
 
 from core.chunking import chunk_document
 from core.document import Document
+from tests.ui_helpers import style_of
 from ui.app import EmendatioApp
-from ui.looks import DEFAULT_LOOK, HIGHLIGHT, LOOKS, LookError, resolve_look, scoped
+from ui.looks import (DEFAULT_LOOK, HIGHLIGHT, LOOKS, SYNTAX, LookError, resolve_look,
+                      scoped)
 
 TEXT = "First paragraph of the text, with a few words in it.\n\nSecond paragraph here."
 
@@ -55,41 +57,28 @@ def test_every_look_starts(name, mode):
             look = LOOKS[name]
             assert app.has_class(look.css_class)
             assert app.theme == look.theme(mode).name
-            assert app.hl == HIGHLIGHT[mode]
-            label = str(app.query_one("#btn-accept").label)
-            assert "Accept" in label and "a" in label      # every button shows its key
+            assert app.mode == mode
     asyncio.run(run())
 
 
 def test_highlights_follow_a_theme_change():
-    """Ctrl+P can pick any theme: the highlight tones follow its mode."""
+    """Ctrl+P can pick any theme: the colours of the text follow its mode."""
     async def run():
-        app = make_app("cards", "dark")
+        document = Document("# Title\n\nText.\n", chunk_document("# Title\n\nText.\n", 1, 200))
+        app = EmendatioApp(document, "md", "t.md", "m", look="cards", mode="dark")
         async with app.run_test(size=(120, 36)) as pilot:
+            heading = lambda: str(style_of(app, "Title").color.name)
+            await pilot.pause()
+            assert heading() in SYNTAX["dark"]["heading"]
             app.theme = "textual-light"
             await pilot.pause()
-            assert app.mode == "light" and app.hl == HIGHLIGHT["light"]
+            assert app.mode == "light" and heading() in SYNTAX["light"]["heading"]
             app.theme = LOOKS["cards"].dark.name
             await pilot.pause()
-            assert app.mode == "dark" and app.hl == HIGHLIGHT["dark"]
+            assert app.mode == "dark" and heading() in SYNTAX["dark"]["heading"]
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("name", list(LOOKS))
-def test_toolbar_goes_on_two_rows_only_when_it_does_not_fit(name):
-    """C-10 / D-51: wide terminal one row; narrow terminal two rows, nothing cut."""
-    async def run():
-        app = make_app(name, "dark")
-        async with app.run_test(size=(140, 30)) as pilot:
-            await pilot.pause()
-            toolbar = app.query_one("#toolbar")
-            assert not toolbar.has_class("-two-rows")
-            await pilot.resize_terminal(80, 30)
-            await pilot.pause()
-            accept, save = app.query_one("#btn-accept").region, app.query_one("#btn-save").region
-            assert toolbar.has_class("-two-rows")
-            assert save.right <= 80 and save.y == accept.y + 1     # second row, visible
-            await pilot.resize_terminal(140, 30)
-            await pilot.pause()
-            assert not toolbar.has_class("-two-rows")
-    asyncio.run(run())
+def test_the_two_modes_have_the_same_highlights():
+    assert HIGHLIGHT["dark"].keys() == HIGHLIGHT["light"].keys()
+    assert SYNTAX["dark"].keys() == SYNTAX["light"].keys()

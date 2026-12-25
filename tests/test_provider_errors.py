@@ -15,6 +15,7 @@ from core.document import Document
 from llm.analyze import AnalysisError, ProviderError, analyze
 from llm.config import load_config
 from llm.schema import AnalysisResult, LLMReply, Suggestion
+from tests.ui_helpers import side_text
 from ui.app import EmendatioApp
 
 CONFIG = load_config("config/default.toml")
@@ -113,8 +114,8 @@ def test_an_unexpected_error_does_not_close_the_app():
     run_app(fails_on("Second", KeyError("bug")), check)
 
 
-def test_details_pane_explains_how_to_restart_after_a_stop():
-    """The notification disappears after a while; the details pane keeps saying
+def test_the_suggestions_column_explains_how_to_restart_after_a_stop():
+    """The notification disappears after a while; the suggestions column keeps saying
     what happened and that Ctrl+R restarts the analysis once the problem is solved."""
     state = {"down": True}
 
@@ -129,11 +130,10 @@ def test_details_pane_explains_how_to_restart_after_a_stop():
         async with app.run_test(size=(120, 36)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.pause()
-            details = lambda: str(app.query_one("#details").render())
-            assert "Ctrl+R" in details() and "Ollama started again" in details()   # failed chunk
-            await pilot.press("down")                                            # a pending one
-            await pilot.pause()
-            assert "cannot reach Ollama" in details() and "Ctrl+R" in details()
+            details = lambda: side_text(app)
+            assert "cannot reach Ollama" in details() and "Ctrl+R" in details()  # failed chunk
+            assert "Ollama started again" in details()
+            assert "not analyzed: the analysis stopped" in details()             # the others
             state["down"] = False                                                # Ollama is back
             await pilot.press("ctrl+r")
             await app.workers.wait_for_complete()
@@ -143,9 +143,8 @@ def test_details_pane_explains_how_to_restart_after_a_stop():
     asyncio.run(main())
 
 
-def test_details_pane_offers_a_retry_for_a_single_failed_chunk():
+def test_the_suggestions_column_offers_a_retry_for_a_single_failed_chunk():
     def check(app, states):
-        app.set_active(1)
-        assert "try this chunk again" in str(app.query_one("#details").render())
+        assert "Ctrl+R to try this part again" in side_text(app)
     run_app(fails_on("Second", ProviderError("no answer from m within 120 s", "timeout")),
             check)

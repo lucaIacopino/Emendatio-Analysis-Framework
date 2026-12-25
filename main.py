@@ -28,7 +28,8 @@ from llm.providers import (ProviderConfigError, current_profile, load_user_profi
                            profile_names, select_provider)
 from ui.app import Analyzer, EmendatioApp
 from ui.looks import LookError, resolve_look
-from ui.settings import load_user_settings, ui_preferences, user_settings_path
+from ui.settings import (load_user_settings, ui_preferences, user_settings_path,
+                         view_options)
 
 REPO_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = REPO_DIR / "config" / "default.toml"
@@ -175,6 +176,11 @@ def choose_look(config: dict):
         return resolve_look(defaults.get("look"), defaults.get("mode"))
 
 
+def choose_view(config: dict) -> tuple[bool, str]:
+    """Line numbers and summary presentation: the user's choice over the defaults."""
+    return view_options(ui_preferences(config, load_user_settings()[0]))
+
+
 def main() -> int:
     args = parse_args()
     config = load_config(CONFIG_FILE)
@@ -242,8 +248,10 @@ def main() -> int:
             return 1
         label = args.file.stem if args.file is not None else "sample"
         analyzer = make_analyzer(config, RunLogger(config, label=label))
+    line_numbers, summary = choose_view(config)                      # D-75
     EmendatioApp(document, doc_format, file_label, f"{provider}: {model} · {language}",
                  analyzer=analyzer, look=look.name, mode=mode,
+                 line_numbers=line_numbers, summary=summary,
                  source_path=args.file,         # None for the sample: nothing to save
                  config=config).run()           # provider can be changed in Settings
     return 0

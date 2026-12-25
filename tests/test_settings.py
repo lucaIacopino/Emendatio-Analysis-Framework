@@ -10,7 +10,7 @@ from core.document import Document
 from ui.app import EmendatioApp
 from ui.looks import LookError
 from ui.settings import (SettingsScreen, load_user_settings, save_user_settings,
-                         ui_preferences, user_settings_path)
+                         ui_preferences, user_settings_path, view_options)
 
 TEXT = "First paragraph of the text.\n\nSecond paragraph here.\n"
 
@@ -98,17 +98,14 @@ def test_save_keeps_the_choice_and_writes_the_file(xdg):
     async def check(app, pilot):
         await pilot.press("o")
         await pilot.pause()
-        width_before = app.toolbar_width
-        await pilot.click("#look-linear")                            # wider buttons than cards
+        await pilot.click("#look-linear")
         await pilot.pause()
         await pilot.press("S")                                       # Caps Lock too
         await pilot.pause()
         assert not isinstance(app.screen, SettingsScreen)
         assert app.look.name == "linear"
-        assert load_user_settings()[0] == {"ui": {"look": "linear", "mode": "dark"}}
-        buttons = list(app.query("#toolbar Button"))                 # re-measured (C-10)
-        assert app.toolbar_width == buttons[-1].region.right - buttons[0].region.x
-        assert app.toolbar_width != width_before
+        assert load_user_settings()[0] == {"ui": {"look": "linear", "mode": "dark",
+                                                  "line_numbers": True, "summary": "tree"}}
     run(check)
 
 
@@ -119,20 +116,42 @@ def test_settings_are_in_the_command_palette(xdg):
     run(check)
 
 
-def test_toolbar_is_measured_again_even_if_its_size_does_not_change(xdg):
-    """glass -> studio: same toolbar size, different buttons. Without an explicit
-    new measure the old width would stay (no resize event to trigger it)."""
-    async def go():
-        document = Document(TEXT, chunk_document(TEXT, 1, 200))
-        app = EmendatioApp(document, "md", "t.md", "m", look="glass", mode="dark")
-        async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.pause()
-            glass_width = app.toolbar_width
-            await pilot.press("o")
-            await pilot.pause()
-            await pilot.click("#look-studio")
-            await pilot.pause()
-            buttons = list(app.query("#toolbar Button"))
-            assert app.toolbar_width == buttons[-1].region.right - buttons[0].region.x
-            assert app.toolbar_width != glass_width
-    asyncio.run(go())
+def test_view_options_in_the_dialog(xdg):
+    async def check(app, pilot):
+        await pilot.press("o")
+        await pilot.pause()
+        await pilot.click("#summary-list")
+        await pilot.click("#numbers-off")
+        await pilot.pause()
+        assert (app.line_numbers, app.summary_style) == (False, "list")      # live preview
+        assert app.query_one("#text").columns[0] == 0
+        await pilot.press("c")
+        await pilot.pause()
+        assert (app.line_numbers, app.summary_style) == (True, "tree")
+        assert app.query_one("#text").columns[0] > 0
+        assert not user_settings_path().exists()
+    run(check)
+
+
+def test_view_keys_are_kept_with_the_other_settings(xdg):
+    save_user_settings("studio", "light", provider="gemini", model="g-1")
+
+    async def check(app, pilot):
+        await pilot.press("G")                                       # Caps Lock too
+        assert load_user_settings()[0]["ui"]["line_numbers"] is False
+        await pilot.press("t")
+        await pilot.pause()
+        assert (app.line_numbers, app.summary_style) == (False, "list")
+        assert load_user_settings()[0] == {
+            "ui": {"look": "studio", "mode": "light", "line_numbers": False,
+                   "summary": "list"},
+            "llm": {"provider": "gemini", "model": "g-1"}}            # nothing lost
+    run(check)
+    config = {"ui": {"line_numbers": True, "summary": "tree"}}
+    assert main.choose_view(config) == (False, "list")               # used at the next start
+
+
+def test_wrong_view_values_give_the_defaults(xdg):
+    assert view_options({"summary": "circle", "line_numbers": "maybe"}) == (True, "tree")
+    assert view_options({}) == (True, "tree")
+    assert view_options({"summary": " List "}) == (True, "list")

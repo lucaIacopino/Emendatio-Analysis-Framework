@@ -8,6 +8,7 @@ from core.chunking import chunk_document
 from core.document import Document
 from llm.analyze import AnalysisError
 from llm.schema import AnalysisResult, Suggestion
+from tests.ui_helpers import side_text
 from ui.app import ChoiceScreen, EmendatioApp
 
 P1 = "The results shows that the method works."
@@ -66,12 +67,13 @@ def test_ctrl_r_reanalyzes_a_stale_chunk_with_the_new_context():
         await pilot.press("a")                                 # accept in chunk 0
         await pilot.pause()
         assert app.document.stale_chunks() == [1]
+        assert "↻" in side_text(app)
         await pilot.press("ctrl+r")
         await settle(app, pilot)
         assert app.document.stale_chunks() == []
         context, target = analyzer.calls[-1]
         assert target == P2 and context.startswith("The results show that")
-        assert "↻" not in str(app.query_one("#side-1").query_one("Label").render())
+        assert "↻" not in side_text(app)
     run(check)
 
 
@@ -81,12 +83,12 @@ def test_ctrl_r_retries_a_failed_chunk():
 
     async def check(app, pilot, analyzer):
         assert app.document.chunks[1].state == "error"
-        assert not app.query_one("#btn-reanalyze").disabled
+        assert "reanalyze" in [action for action, _, _ in app.available()]
         analyzer.fail_on = set()
         await pilot.press("ctrl+r")
         await settle(app, pilot)
         assert app.document.chunks[1].state == "has_suggestions"
-        assert app.query_one("#btn-reanalyze").disabled        # nothing left to do
+        assert not app.command_states()["reanalyze"][0]        # nothing left to do
     run(check, analyzer=analyzer)
 
 

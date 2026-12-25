@@ -60,6 +60,8 @@ format = "md"                # "md" | "txt" | later "tex" (--format)
 [ui]
 look = "cards"               # visual style: "cards" | "linear" | "paper" | "glass" | "studio" (D-47)
 mode = "dark"                # "dark" | "light"; Ctrl+P switches theme while the app runs
+line_numbers = true          # hard line numbers next to the text (key g, D-66)
+summary = "tree"             # error summary: "tree" (indented) | "list" (separators) (key t, D-75)
 
 [chunking]
 min_words = 40               # merge short paragraphs up to this size (D-26)

@@ -2,10 +2,12 @@
 
 import asyncio
 
-from textual.widgets import Input, ListView
+from textual.widgets import Input
 
 from core.chunking import chunk_document
 from core.document import Document
+from tests.ui_helpers import (canvas, click_words, pane_text, side_text, style_of,
+                              summary_text)
 from ui.app import EmendatioApp
 
 SOURCE = ("# Title\n\nFirst paragraph with enough words to be a chunk on its own.\n\n"
@@ -26,34 +28,38 @@ def run(test):
     asyncio.run(main())
 
 
-def test_layout_has_one_widget_per_chunk_in_each_pane():
+def test_the_pane_shows_the_whole_text_with_its_line_numbers():
     async def check(app, pilot):
-        n = len(app.document.chunks)
-        assert len(app.query("#original .chunk")) == n
-        assert len(app.query("#corrected .chunk")) == n
-        assert len(app.query_one("#sidebar", ListView).children) == n
-        assert app.query_one("#orig-2").has_class("code")
+        assert pane_text(app) == SOURCE.rstrip("\n")
+        rows = canvas(app)                       # wrapped rows have no number
+        assert [n for n, _, _ in rows if n] == [str(n) for n in range(1, 10)]
+        [note] = [side for n, _, side in rows if n == "5"]
+        assert note == "code block · not analyzed"                   # on its first line
     run(check)
 
 
-def test_keyboard_moves_the_active_chunk_in_both_panes():
+def test_up_and_down_move_between_sections_or_chunks():
+    """One heading only: one section, so nowhere to go; plain text: the chunks."""
     async def check(app, pilot):
-        assert app.active == 0 and app.query_one("#orig-0").has_class("active")
         await pilot.press("down")
-        await pilot.pause()
-        assert app.active == 1
-        assert app.query_one("#orig-1").has_class("active")
-        assert app.query_one("#corr-1").has_class("active")
-        assert not app.query_one("#orig-0").has_class("active")
+        assert app.cursor == 0
     run(check)
 
+    async def plain():
+        document = Document(SOURCE, chunk_document(SOURCE, min_words=1, max_words=200))
+        app = EmendatioApp(document, "txt", "test.txt", "m")
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("down")
+            assert app.cursor == SOURCE.index("First")
+            await pilot.press("down", "up")
+            assert app.cursor == SOURCE.index("First")
+    asyncio.run(plain())
 
-def test_clicking_the_sidebar_selects_a_chunk():
+
+def test_clicking_the_text_moves_the_cursor_to_that_line():
     async def check(app, pilot):
-        sidebar = app.query_one("#sidebar", ListView)
-        await pilot.click(sidebar.children[3])
-        await pilot.pause()
-        assert app.active == 3
+        await click_words(pilot, app, "Second")
+        assert app.cursor == SOURCE.index("Second") and app.current is None
     run(check)
 
 
@@ -64,21 +70,8 @@ def test_text_with_brackets_is_shown_literally():
         app = EmendatioApp(document, "md", "t.md", "m")
         async with app.run_test() as pilot:          # would crash with markup parsing
             await pilot.pause()
-            assert "[/b]" in str(app.query_one("#orig-0").render())
+            assert pane_text(app) == source.strip()
     asyncio.run(main())
-
-
-def test_every_toolbar_button_has_a_key_and_the_same_action():
-    from ui.app import TOOLBAR
-    bound = {getattr(b, 'action', None) or b[1] for b in EmendatioApp.BINDINGS}
-    assert all(action in bound for _, _, _, action in TOOLBAR)
-
-    async def check(app, pilot):
-        await pilot.press("s")                           # key
-        await pilot.click("#btn-save")                   # button
-        await pilot.pause()
-        assert len(app._notifications) == 2              # same action, twice
-    run(check)
 
 
 # --- U2: background analysis with a fake analyzer (no model) ---------------------
@@ -114,7 +107,7 @@ def test_background_analysis_updates_states_and_keeps_order():
             await pilot.pause()
             states = [c.state for c in document.chunks]
             assert states == ["clean", "has_suggestions", "skipped", "error"]
-            assert app.query_one("#side-1").has_class("has_suggestions")
+            assert "Analysis failed: invalid answer" in side_text(app)
             assert "analyzed 3/3" in app.sub_title and "1 failed" in app.sub_title
             # chunks analyzed top-down, code skipped, context = previous text chunk
             assert [t.split()[0] for _, t in calls] == ["#", "First", "Second"]
@@ -129,9 +122,9 @@ def test_interface_stays_usable_during_the_analysis():
         document = Document(SOURCE, chunk_document(SOURCE, min_words=1, max_words=200))
         app = EmendatioApp(document, "md", "t.md", "m", analyzer=fake_analyzer(calls))
         async with app.run_test(size=(120, 40)) as pilot:
-            await pilot.press("down", "down")             # while the worker runs
+            await pilot.press("g")                        # while the worker runs
             await pilot.pause()
-            assert app.active == 2
+            assert not app.line_numbers
             await app.workers.wait_for_complete()
     asyncio.run(main())
 
@@ -168,7 +161,7 @@ def u3_analyzer(context, target):
 def run_u3(test):
     async def main():
         document = Document(U3_SOURCE, chunk_document(U3_SOURCE, 1, 200))
-        app = EmendatioApp(document, "md", "t.md", "m", analyzer=u3_analyzer)
+        app = EmendatioApp(document, "txt", "t.txt", "m", analyzer=u3_analyzer)
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.pause()
@@ -180,20 +173,22 @@ def test_first_suggestion_is_current_and_highlighted():
     async def check(app, pilot, doc):
         s = doc.suggestions[app.current]
         assert s.suggestion.original == "results shows"          # first in the text
-        assert "Suggestion 1/3" in str(app.query_one("#details").render())
-        spans = app.original_text(0).spans
-        assert any("on #c0392b" in str(sp.style) for sp in spans)  # current: strong red
+        assert "results shows → results show 1/4 · grammar · error · to decide" \
+            " fix results shows" in side_text(app)                # open, with its details
+        assert style_of(app, "shows").bgcolor.name == "#c0392b"  # current: strong red
     run_u3(check)
 
 
-def test_accept_moves_to_next_and_updates_the_corrected_pane():
+def test_accept_changes_the_text_in_place_and_moves_on():
     async def check(app, pilot, doc):
         first = app.current
         await pilot.press("a")
         await pilot.pause()
         assert doc.suggestions[first].state == "accepted"
         assert app.current != first
-        assert "results show that" in str(app.query_one("#corr-0").render())
+        assert "The results show that the the method" in pane_text(app)
+        app.set_current(None)
+        assert style_of(app, "show").color.name == "#98c379"         # applied: green
     run_u3(check)
 
 
@@ -205,7 +200,7 @@ def test_conflict_is_blocked_and_explained():
                        if s.suggestion.original == "shows that"][0]
         app.set_current(conflicting)
         await pilot.pause()
-        assert "Blocked" in str(app.query_one("#details").render())
+        assert "Blocked: it changes the same words" in side_text(app)
         await pilot.press("a")                     # refused, stays pending
         assert doc.suggestions[conflicting].state == "pending"
     run_u3(check)
@@ -241,34 +236,38 @@ def test_edit_opens_a_dialog_and_applies_the_text():
     run_u3(check)
 
 
-def test_next_crosses_chunks_and_sets_the_active_chunk():
+def test_next_crosses_chunks():
     async def check(app, pilot, doc):
         await pilot.press("n", "n", "n")           # 3 suggestions in chunk 0 -> 1 in chunk 1
         await pilot.pause()
         assert doc.suggestions[app.current].suggestion.original == "experiments was"
-        assert app.active == 1
+        assert app.cursor == U3_SOURCE.index("was")
     run_u3(check)
 
 
 # --- U3 refinements: hints, button states, clicks, word navigation (D-44) ----------
-def test_hints_and_buttons_follow_the_situation():
+def shown(app):
+    """The commands in the bottom bar."""
+    return [action for action, _, _ in app.available()]
+
+
+def test_the_bottom_bar_has_only_the_commands_that_can_act():
     async def check(app, pilot, doc):
-        assert "a accept" in str(app.query_one("#details").render())
-        assert not app.query_one("#btn-accept").disabled
-        assert app.query_one("#btn-revert").disabled
+        assert {"accept", "ignore", "edit"} <= set(shown(app))
+        assert "revert" not in shown(app) and "undo" not in shown(app)
+        assert "a accept" in str(app.query_one("#commands").render())
         first = app.current
         await pilot.press("a")
+        assert "undo" in shown(app)
         conflicting = [s.id for s in doc.suggestions.values()
                        if s.suggestion.original == "shows that"][0]
         app.set_current(conflicting)
         await pilot.pause()
-        details = str(app.query_one("#details").render())
-        assert "b go to the blocking suggestion" in details
-        assert app.query_one("#btn-accept").disabled and not app.query_one("#btn-ignore").disabled
+        assert "goto_blocker" in shown(app) and "ignore" in shown(app)
+        assert "accept" not in shown(app) and "edit" not in shown(app)
         await pilot.press("b")                      # jumps to the blocker
         assert app.current == first
-        assert "r revert" in str(app.query_one("#details").render())
-        assert not app.query_one("#btn-revert").disabled
+        assert "revert" in shown(app) and "ignore" not in shown(app)
     run_u3(check)
 
 
@@ -285,18 +284,21 @@ def test_left_right_visit_decided_suggestions_while_n_skips_them():
     run_u3(check)
 
 
-def test_clicking_a_highlighted_word_selects_it_in_both_panes():
+def test_clicking_the_words_the_suggestion_or_the_summary_selects_it():
     async def check(app, pilot, doc):
         target = [s.id for s in doc.suggestions.values()
-                  if s.suggestion.original == "the the"][0]
-        for pane in ("orig", "corr"):
-            app.set_current(None)
-            widget = app.query_one(f"#{pane}-0")
-            line = widget.render_line(0).text
-            x = line.index("the the") + 5            # second "the": the effective edit
-            await pilot.click(f"#{pane}-0", offset=(x, 0))
-            await pilot.pause()
-            assert app.current == target, pane
+                  if s.suggestion.original == "experiments was"][0]
+        await click_words(pilot, app, "was")
+        assert app.current == target
+        app.set_current(None)
+        await click_words(pilot, app, "was → were", "side")
+        assert app.current == target
+        app.set_current(None)
+        await pilot.pause()
+        assert summary_text(app)[3].split() == ["L3", "was"]
+        await pilot.click("#summary", offset=(6, 4))          # row 3, under the border
+        await pilot.pause()
+        assert app.current == target
     run_u3(check)
 
 
