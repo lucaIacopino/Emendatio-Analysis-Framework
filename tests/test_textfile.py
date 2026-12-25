@@ -1,8 +1,9 @@
-"""D-84: the line ending of the file is recognised, hidden from the app, used again."""
+"""D-84, D-87: line ending and byte order mark of the file are recognised, hidden from the
+app, used again."""
 
 import pytest
 
-from core.textfile import line_ending, read_text_file, write_text_file
+from core.textfile import BOM, FileStyle, line_ending, read_text_file, write_text_file
 
 
 @pytest.mark.parametrize("raw, ending", [
@@ -23,16 +24,32 @@ def test_line_ending(raw, ending):
     "perch\u00e9\r\n\u4f60\u597d\r\n".encode(), b"a trailing space \r\n\tand a tab\r\n"])
 def test_a_file_with_one_ending_comes_back_byte_by_byte(tmp_path, raw):
     path, copy = tmp_path / "a.md", tmp_path / "b.md"
+    for mark in (b"", BOM.encode()):
+        path.write_bytes(mark + raw)
+        text, style = read_text_file(path)
+        assert "\r" not in text and BOM not in text and style.bom is bool(mark)
+        write_text_file(copy, text, style)
+        assert copy.read_bytes() == mark + raw
+
+
+def test_only_the_mark_at_the_start_is_taken_away(tmp_path):
+    path, copy = tmp_path / "a.md", tmp_path / "b.md"
+    raw = (BOM + BOM + "one" + BOM + "\n").encode()
     path.write_bytes(raw)
-    text, ending = read_text_file(path)
-    assert "\r" not in text
-    write_text_file(copy, text, ending)
+    text, style = read_text_file(path)
+    assert text == BOM + "one" + BOM + "\n" and style == FileStyle("\n", True)
+    write_text_file(copy, text, style)
     assert copy.read_bytes() == raw
+
+
+def test_a_new_file_has_no_mark(tmp_path):
+    write_text_file(tmp_path / "a.md", "one\n")
+    assert (tmp_path / "a.md").read_bytes() == b"one\n"
 
 
 def test_the_text_is_the_one_read_before(tmp_path):
     """Same text as Path.read_text, also for mixed files and the lone \\r of old Macs."""
     path = tmp_path / "a.md"
-    for raw in (b"a\r\nb\nc\rd", b"a\r\r\nb\n\rc", b"\r", b"\xef\xbb\xbfone\r\n"):
+    for raw in (b"a\r\nb\nc\rd", b"a\r\r\nb\n\rc", b"\r", b"one\xef\xbb\xbftwo\r\n"):
         path.write_bytes(raw)
         assert read_text_file(path)[0] == path.read_text(encoding="utf-8")

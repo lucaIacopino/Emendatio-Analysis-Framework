@@ -2,6 +2,7 @@
 (deterministic, or failing on request): every behaviour is checked without Ollama."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -52,8 +53,8 @@ def setup(tmp_path, monkeypatch):
     return tmp_path, calls
 
 
-def run(tmp_path, *options):
-    return experiment.main([SAMPLE, "--runs-dir", str(tmp_path / "runs"), *options])
+def run(tmp_path, *options, file=SAMPLE):
+    return experiment.main([str(file), "--runs-dir", str(tmp_path / "runs"), *options])
 
 
 def records(path):
@@ -216,6 +217,17 @@ def test_a_run_that_cannot_start_cold_is_not_made(setup, monkeypatch, capsys, fa
     out = capsys.readouterr().out
     assert f"run {fails_at}/3: STOPPED before the start: qwen3.5:9b is still in memory" in out
     assert ("distinct answer fingerprints" in out) is bool(logs)      # the runs already made
+
+
+def test_a_byte_order_mark_is_not_sent_to_the_model(setup):
+    """D-87: the same requests, and so the same answers, as for the file without it."""
+    tmp_path, calls = setup
+    text = Path(SAMPLE).read_text(encoding="utf-8")
+    marked = tmp_path / "long_sample.md"
+    marked.write_bytes(("\ufeff" + text.replace("\n", "\r\n")).encode())
+    assert run(tmp_path) == 0 and run(tmp_path, file=marked) == 0
+    assert [(c["context"], c["target"]) for c in calls[:12]] == \
+        [(c["context"], c["target"]) for c in calls[12:]]
 
 
 @pytest.mark.parametrize("options, message", [

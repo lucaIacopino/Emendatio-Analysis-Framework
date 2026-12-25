@@ -44,6 +44,13 @@ def test_a_changed_text_is_refused(copy):
         load_gold(copy / "long_sample.gold.toml")
 
 
+def test_a_byte_order_mark_does_not_move_the_positions(copy):
+    """D-87: the gold is about the text, and the mark is not text."""
+    text = copy / "long_sample.md"
+    text.write_bytes(b"\xef\xbb\xbf" + text.read_bytes())
+    assert len(load_gold(copy / "long_sample.gold.toml").errors) == 17
+
+
 def test_a_wrong_position_is_refused(copy):
     gold = copy / "long_sample.gold.toml"
     gold.write_text(gold.read_text(encoding="utf-8").replace("start = 99\nend = 105",

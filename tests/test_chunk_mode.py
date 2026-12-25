@@ -125,23 +125,31 @@ def test_a_whole_review_from_the_first_error_to_the_saved_file(start, tmp_path):
     assert copy.read_text(encoding="utf-8") == TEXT
 
 
-def test_a_file_written_on_windows_is_saved_as_it_was(start, tmp_path):
-    """D-84: compared by git with the original, only the corrected lines differ."""
+@pytest.mark.parametrize("mark, ending", [("", "\r\n"), ("\ufeff", "\r\n"), ("\ufeff", "\n")])
+def test_a_file_written_on_windows_is_saved_as_it_was(start, tmp_path, mark, ending):
+    """D-84, D-87: compared by git with the original, only the corrected lines differ."""
+    def file_of(text):
+        return (mark + text.replace("\n", ending)).encode()
     source, saved = tmp_path / "tesi.md", tmp_path / "tesi.corrected.md"
-    source.write_bytes(TEXT.replace("\n", "\r\n").encode())
+    source.write_bytes(file_of(TEXT))
     expected = TEXT
     for error in sorted(GOLD.errors, key=lambda e: -e.start):
         expected = expected[:error.start] + error.expected[0] + expected[error.end:]
 
     async def check(app, pilot):
-        assert app.document.source == TEXT                  # inside, always \n
+        assert app.document.source == TEXT                  # inside: same positions,
+        assert app.structure.chapters[0].title == TEXT.splitlines()[0][2:]    # and titles
+        assert [int(row.split()[0][1:]) for row in summary_text(app)          # and lines
+                if row.strip().startswith("L")] == \
+            [TEXT.count("\n", 0, e.start) + 1 for e in GOLD.errors]
         await pilot.press("n") if app.current is None else None
         await pilot.press(*"a" * 17)
         assert app.save_now()
     log = start(["-f", str(source)], check)
-    assert saved.read_bytes() == expected.replace("\n", "\r\n").encode()
-    assert source.read_bytes() == TEXT.replace("\n", "\r\n").encode()
-    assert all("\r" not in r["input"]["target"] + r["input"]["context"] for r in read_run(log))
+    assert saved.read_bytes() == file_of(expected)
+    assert source.read_bytes() == file_of(TEXT)
+    sent = [r["input"]["target"] + r["input"]["context"] for r in read_run(log)]
+    assert not any("\r" in text or "\ufeff" in text for text in sent)
 
     wrong = {TEXT.count("\n", 0, e.start) for e in GOLD.errors}
     diff = subprocess.run(["git", "diff", "--no-index", "--numstat", str(source), str(saved)],

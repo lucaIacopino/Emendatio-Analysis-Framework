@@ -25,7 +25,7 @@ from typing import Literal
 from core.anchor import Anchor
 from core.chunking import Chunk
 from core.lines import LineIndex
-from core.textfile import write_text_file
+from core.textfile import FileStyle, write_text_file
 from llm.schema import AnalysisResult, Suggestion
 
 ChunkState = Literal["pending", "analyzing", "clean", "has_suggestions",
@@ -488,9 +488,10 @@ def corrected_path(original: Path) -> Path:
     return original.with_name(f"{original.stem}.corrected{original.suffix}")
 
 
-def save_corrected(document: Document, original: Path, ending: str = "\n") -> Path:
+def save_corrected(document: Document, original: Path,
+                   style: FileStyle = FileStyle()) -> Path:
     """Write the corrected text next to the original, which is never modified.
-    `ending`: line ending of the original (D-84)."""
+    `style`: line ending and byte order mark of the original (D-84, D-87)."""
     path = corrected_path(original)
-    write_text_file(path, document.corrected_text(), ending)
+    write_text_file(path, document.corrected_text(), style)
     return path

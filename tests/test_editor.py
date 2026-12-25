@@ -13,6 +13,7 @@ import ui.editor as editor_module
 from core.anchor import anchor_suggestions
 from core.chunking import chunk_document
 from core.document import Document
+from core.textfile import FileStyle
 from llm.schema import AnalysisResult, Suggestion
 from tests.ui_helpers import pane_text, side_text, summary_text
 from ui.app import EmendatioApp
@@ -61,6 +62,12 @@ def test_the_text_goes_and_comes_back(fake_editor):
     assert (home / "tmp" / "seen").read_text() == "one\nperché\n"
     assert (home / "tmp" / "mode").read_text().strip() == "700"      # only for the user
     assert not os.path.exists(path)                                  # nothing left behind
+
+
+def test_a_byte_order_mark_added_by_the_editor_is_not_text(fake_editor):
+    """D-87: e.g. vim with ":set bomb"; it would come before a title on the first line."""
+    fake_editor('printf "\\357\\273\\277# One\\n" > "$2"')
+    assert edit_text("# One\n", 1, "nano") == "# One\n"
 
 
 def test_emacs_stays_in_the_terminal(fake_editor):
@@ -488,7 +495,7 @@ def test_the_editor_keeps_the_line_ending_of_the_file(session, tmp_path):
     path.write_bytes(SOURCE.replace("\n", "\r\n").encode())
 
     async def check(app, pilot, analyzer):
-        app.line_ending = "\r\n"
+        app.file_style = FileStyle("\r\n")
         session.write = lambda text: "Completely new.\n\nTwo lines.\n"
         await pilot.press("x")
         await settle(app, pilot)

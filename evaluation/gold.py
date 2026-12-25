@@ -17,6 +17,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.textfile import read_text_file
+
 
 class GoldError(ValueError):
     """The gold file is malformed or does not fit its text."""
@@ -59,7 +61,7 @@ def load_gold(path: str | Path) -> Gold:
             raise GoldError(f"{path.name}: missing '{key}'")
     source_path = path.parent / data["source"]
     try:
-        text = source_path.read_text(encoding="utf-8")
+        text, _ = read_text_file(source_path)        # the text the app sees
     except OSError as error:
         raise GoldError(f"{path.name}: cannot read its text {source_path}: {error}") from None
     if text_sha256(text) != data["source_sha256"]:

@@ -128,3 +128,16 @@ def test_a_suggestion_is_on_the_line_of_the_words_that_change():
 def test_a_suggestion_not_found_has_no_line():
     document = make_document("Some text.\n", ("completely different words", "x"))
     assert document.suggestion_lines(document.chunks[0].suggestion_ids[0]) is None
+
+
+def test_show_chunks_sees_the_text_the_app_sees(tmp_path, monkeypatch, capsys):
+    """D-87: a byte order mark is not in the first chunk and does not move the others."""
+    from scripts import show_chunks
+
+    def shown(mark):
+        path = tmp_path / "a.md"
+        path.write_text(mark + "# One\n\nSome text.\n", encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["show_chunks", str(path)])
+        show_chunks.main()
+        return capsys.readouterr().out
+    assert "\ufeff" not in shown("\ufeff") and shown("\ufeff") == shown("")

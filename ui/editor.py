@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from core.textfile import read_text_file, write_text_file
+
 # Supported editors and how they start in a terminal. All of them accept
 # "+LINE FILE" to open the file at a line.
 EDITORS = {
@@ -68,13 +70,13 @@ def edit_text(text: str, line: int, name: str, file_name: str = "text.txt") -> s
     folder = Path(tempfile.mkdtemp(prefix="emendatio-"))    # readable only by the user
     path, keep = folder / Path(file_name).name, False
     try:
-        path.write_text(text, encoding="utf-8")
+        write_text_file(path, text)
         try:
             code = subprocess.run([*EDITORS[name], f"+{line}", str(path)]).returncode
         except OSError as error:
             raise EditorError(f"could not start {name}: {error}") from error
         try:
-            edited = path.read_text(encoding="utf-8")
+            edited, _ = read_text_file(path)         # the editor may add a BOM (D-87)
         except FileNotFoundError:
             raise EditorError(f"{name} deleted the temporary file: nothing changed") from None
         except UnicodeDecodeError:
