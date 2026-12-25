@@ -104,6 +104,7 @@ class SuggestionItem:
     anchor: Anchor
     state: SuggestionState = "pending"
     edited_text: str | None = None      # replacement written by the user ("edited")
+    pinned: bool = False                # kept through an external edit (see set_analysis)
 
     @property
     def anchored(self) -> bool:
@@ -130,6 +131,7 @@ class ChunkItem:
     suggestion_ids: list[int] = field(default_factory=list)
     context_used: str | None = None     # context sent at analysis time
     error: str | None = None
+    edited: bool = False                # changed in the external editor, to analyze again
 
 
 @dataclass
@@ -150,6 +152,13 @@ class Document:
         self.suggestions: dict[int, SuggestionItem] = {}
         self._next_id = 0
         self._undo: list[_UndoEntry] = []
+
+    def continue_from(self, previous: "Document") -> None:
+        """Go on from `previous` after an external edit: new ids do not repeat old
+        ones, and the decisions on the suggestions still here can be undone."""
+        self._next_id = previous._next_id
+        self._undo = [entry for entry in previous._undo
+                      if entry.suggestion_id in self.suggestions]
 
     # --- analysis results ------------------------------------------------
     def set_analyzing(self, chunk_id: int) -> None:
@@ -172,13 +181,11 @@ class Document:
         item = self.chunks[chunk_id]
         text_before = self.chunk_text(chunk_id)
 
-        previous = {}                                       # key -> (state, edited text)
+        previous = {}                                       # key -> decided suggestion
         for sid in item.suggestion_ids:
             old = self.suggestions.pop(sid)
             if old.state in ("accepted", "rejected", "edited"):
-                previous[self._key(old.suggestion, old.anchor)] = (
-                    old.state, old.edited_text, old.suggestion)
-        self._undo = [u for u in self._undo if u.suggestion_id in self.suggestions]
+                previous[self._key(old.suggestion, old.anchor)] = old
 
         item.suggestion_ids = []
         for suggestion, anchor in zip(result.suggestions, anchors):
@@ -187,18 +194,28 @@ class Document:
                                  "pending" if anchor.start is not None else "unanchored")
             remembered = previous.pop(self._key(suggestion, anchor), None)
             if remembered is not None and new.state == "pending":
-                new.state, new.edited_text = remembered[0], remembered[1]
+                new.state, new.edited_text = remembered.state, remembered.edited_text
+                new.pinned = remembered.pinned
             self.suggestions[sid] = new
             item.suggestion_ids.append(sid)
+
+        # The author has already seen these corrections in the text of the editor: a
+        # new analysis must not take them away (D-77).
+        for key, old in list(previous.items()):
+            if old.pinned and old.state in APPLIED:
+                del previous[key]
+                self.suggestions[old.id] = old
+                item.suggestion_ids.append(old.id)
+        self._undo = [u for u in self._undo if u.suggestion_id in self.suggestions]
 
         # Stale again if the context changed while the model was working (the user
         # decided something in the previous chunk during the call): the result is
         # based on a context that no longer exists (D-13, D-49).
-        item.context_used, item.error = context_used, None
+        item.context_used, item.error, item.edited = context_used, None, False
         item.stale = context_used != self.context_for(chunk_id)
-        self._update_chunk_state(chunk_id)
+        self.refresh_state(chunk_id)
         self._after_text_change(chunk_id, text_before)
-        return [suggestion for state, _, suggestion in previous.values() if state in APPLIED]
+        return [old.suggestion for old in previous.values() if old.state in APPLIED]
 
     @staticmethod
     def _key(suggestion: Suggestion, anchor: Anchor) -> tuple:
@@ -248,7 +265,7 @@ class Document:
         item = self.suggestions[sid]
         text_before = self.chunk_text(item.chunk_id)
         item.state, item.edited_text = state, edited_text
-        self._update_chunk_state(item.chunk_id)
+        self.refresh_state(item.chunk_id)
         self._after_text_change(item.chunk_id, text_before)
 
     # --- conflicts -------------------------------------------------------
@@ -364,7 +381,8 @@ class Document:
             i += step
         return None
 
-    def _update_chunk_state(self, chunk_id: int) -> None:
+    def refresh_state(self, chunk_id: int) -> None:
+        """State of an analyzed chunk, from the decisions on its suggestions."""
         item = self.chunks[chunk_id]
         anchored = [self.suggestions[s] for s in item.suggestion_ids
                     if self.suggestions[s].anchored]

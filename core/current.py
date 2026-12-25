@@ -63,7 +63,9 @@ class CurrentText:
         for sid, edit in edits.items():
             start, end = spans.get(sid) or self.span(edit.start, edit.end)
             self.marks.append(Mark(sid, start, end, document.suggestions[sid].state))
-        self.marks.sort(key=lambda m: (m.start, m.end, m.sid))
+        # order of the reference text: two deletions next to each other are now at the
+        # same position, but not in the same place
+        self.marks.sort(key=lambda m: (edits[m.sid].start, edits[m.sid].end, m.sid))
         self.numbers = [self._number(line) for line in range(1, self.lines.count + 1)]
 
     # --- reference -> current ---------------------------------------------------
