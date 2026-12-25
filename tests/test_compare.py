@@ -142,6 +142,71 @@ def test_clean_only_compares_the_runs_that_stay(tmp_path):
         ("warm", "dirty (code), mixed-start (warm)"), ("cold", "")]
 
 
+def run_with(tmp_path, number, version="0.40.11", digest="a" * 64, load_s=7.0, **changes):
+    return run_started(tmp_path, load_s, number, ollama_version=version, model_digest=digest,
+                       **changes)
+
+
+def test_version_and_digest_are_shown(tmp_path):
+    row = summarize(run_with(tmp_path, 1, digest="sha256:0123456789abcdef"))
+    assert (row["ollama"], row["digest"], row["flags"]) == ("0.40.11", "0123456789ab", "")
+    old = clean_records(tmp_path)                                    # a log before D-85
+    for r in old:
+        del r["ollama_version"], r["model_digest"]
+    row = summarize(save(tmp_path, old))
+    assert (row["ollama"], row["digest"], row["flags"]) == ("unknown", "unknown", "")
+
+
+def test_runs_with_different_versions_of_ollama(tmp_path):
+    """D-85: the reference is the most recent run; what is not known is not different."""
+    paths = [run_with(tmp_path, 1, "0.40.9"), run_with(tmp_path, 2, "unknown"),
+             run_with(tmp_path, 3), run_with(tmp_path, 4)]
+    flags = ["mixed-version (0.40.9)", "", "", ""]
+    assert [r["flags"] for r in compare_runs(paths)] == flags
+    assert [r["flags"] for r in compare_runs(paths[::-1])] == flags[::-1]    # any order
+    assert [r["flags"] for r in compare_runs(paths[1:])] == [""] * 3
+    assert len(compare_runs(paths, clean_only=True)) == 3
+
+
+def test_a_run_to_put_aside_is_not_the_reference(tmp_path):
+    good = [run_with(tmp_path, 1), run_with(tmp_path, 2)]
+    warm = run_with(tmp_path, 3, "0.41.0", load_s=0.0)               # recent, but warm
+    assert [r["flags"] for r in compare_runs([*good, warm])] == [
+        "", "", "mixed-start (warm), mixed-version (0.41.0)"]
+    assert len(compare_runs([*good, warm], clean_only=True)) == 2
+    dirty = [run_with(tmp_path, n, version, git_changes=[" M main.py"])
+             for n, version in ((4, "0.40.9"), (5, "0.41.0"))]       # no clean one at all
+    assert [r["flags"] for r in compare_runs(dirty)] == [
+        "dirty (code), mixed-version (0.40.9)", "dirty (code)"]
+
+
+def test_the_digest_is_compared_between_runs_of_the_same_model(tmp_path):
+    paths = [run_with(tmp_path, 1, digest="b" * 64), run_with(tmp_path, 2),
+             run_with(tmp_path, 3, digest="c" * 64, model="gemma4:e4b")]
+    assert [r["flags"] for r in compare_runs(paths)] == ["mixed-digest (bbbbbbbbbbbb)", "", ""]
+
+
+def test_changes_during_a_run(tmp_path):
+    def half(**changes):
+        records = clean_records(tmp_path)
+        for r in records:
+            r.update(ollama_version="0.40.11", model_digest="a" * 64)
+        for r in records[6:]:
+            r.update(changes)
+        return save(tmp_path, records)
+    row, = compare_runs([half(ollama_version="0.41.0")])
+    assert (row["ollama"], row["flags"]) == ("0.40.11 + 0.41.0", "mixed-version")
+    changed = half(ollama_version="0.41.0")                          # said once here too
+    assert [r["flags"] for r in compare_runs([run_with(tmp_path, 9), changed])] == [
+        "", "mixed-version, mixed-start (warm)"]
+    row, = compare_runs([half(model_digest="b" * 64)])
+    assert (row["digest"], row["flags"]) == ("a" * 12 + " + " + "b" * 12, "mixed-digest")
+    row, = compare_runs([half(model_digest="b" * 64, model="gemma4:e4b")])
+    assert row["flags"] == "mixed-model"                             # said once
+    row, = compare_runs([half(ollama_version="unknown")])            # one failed question
+    assert (row["ollama"], row["flags"]) == ("0.40.11", "")
+
+
 def test_the_command(tmp_path, monkeypatch, capsys):
     warm, cold = run_started(tmp_path, 0.0, 1), run_started(tmp_path, 7.0, 2)
     table = tmp_path / "table.csv"

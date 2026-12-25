@@ -21,6 +21,10 @@ that say when a row must not be compared with the others as it is:
   mixed-start (warm)  the run started with the model already in memory, while others
                 in this table started cold: even at temperature 0 the answers can
                 differ for this reason only -- D-81
+  mixed-version (X)  the run was made with version X of Ollama, others in this table
+                with the one of the most recent run -- D-85
+  mixed-digest (X)  same model name, but another copy of the model (weights, template,
+                parameters) than the most recent run with that name -- D-85
   no-gold       no gold file for this run's sample: no metrics
   unreadable    the run log could not be read
 
@@ -30,6 +34,8 @@ The column "start" is the state of the model when the run started (D-81): cold (
 loaded, as every experiment starts: D-80), warm (already in memory) or unknown (the
 provider does not say it: every OpenAI-compatible service). An unknown state is
 shown but is not a flag: nothing says that it is different from the others.
+The columns "ollama" (version) and "digest" (the ID of `ollama list`) work in the
+same way: unknown for the other providers and for the run logs older than D-85.
 """
 
 import argparse
@@ -49,9 +55,13 @@ from evaluation.runlog import start_state
 RESULT_PATHS = ("core/", "llm/", "ui/", "evaluation/", "prompts/", "config/", "scripts/",
                 "samples/", "main.py", "requirements.txt")
 
-COLUMNS = ["run", "model", "lang", "chunks_cfg", "prompt", "start", "answers", "analyzed",
+COLUMNS = ["run", "model", "ollama", "digest", "lang", "chunks_cfg", "prompt", "start",
+           "answers", "analyzed",
            "corrected", "detected", "precision", "recall", "f05", "over", "no_change",
            "leakage", "unanchored", "time_s", "tokens_in", "tokens_out", "attempts", "flags"]
+
+
+SEVERAL = " + "              # between the values of a run that has more than one
 
 
 def _model(record: dict) -> str:
@@ -82,6 +92,11 @@ def dirty_kind(records: list[dict]) -> str:
            for line in changes):
         return "code"
     return "other"
+
+
+def known_values(records: list[dict], key: str) -> list[str]:
+    """The different values of `key` in a run, without the records that do not know it."""
+    return sorted({r[key] for r in records if r.get(key, "unknown") != "unknown"})
 
 
 def answers_fingerprint(records: list[dict], chunk_ids: dict[str, int]) -> str:
@@ -118,9 +133,16 @@ def summarize(path: Path) -> dict:
     row["chunks_cfg"] = f"{config['chunking']['min_words']}-{config['chunking']['max_words']}"
     row["prompt"] = f"{first.get('prompt_version', '')}/{first.get('prompt_hash', '')[:6]}"
     models = sorted({_model(r) for r in records})
-    row["model"] = models[0] if len(models) == 1 else " + ".join(models)
+    row["model"] = models[0] if len(models) == 1 else SEVERAL.join(models)
     if len(models) > 1:
         flags.append("mixed-model")
+    for column, key, flag in (("ollama", "ollama_version", "mixed-version"),
+                              ("digest", "model_digest", "mixed-digest")):
+        values = [v.removeprefix("sha256:")[:12] if column == "digest" else v
+                  for v in known_values(records, key)]
+        row[column] = SEVERAL.join(values) or "unknown"
+        if len(values) > 1 and len(models) == 1:         # e.g. updated during the run
+            flags.append(flag)
     kind = dirty_kind(records)
     if kind:
         flags.append(f"dirty ({kind})")
@@ -169,6 +191,24 @@ def summarize(path: Path) -> dict:
     return row
 
 
+def add_flag(row: dict, flag: str) -> None:
+    row["flags"] = ", ".join(filter(None, [row["flags"], flag]))
+
+
+def flag_different(rows: list[dict], column: str, flag: str, same=lambda row: "") -> None:
+    """Flag the rows whose known value of `column` is not the one of the most recent run
+    (a clean one, if there is). `same`: only rows for which it is equal are compared."""
+    groups = {}
+    for row in rows:
+        if row[column] not in ("", "unknown") and SEVERAL not in row[column]:
+            groups.setdefault(same(row), []).append(row)
+    for group in groups.values():
+        newest = max([r for r in group if not r["flags"]] or group, key=lambda r: r["run"])
+        for row in group:
+            if row[column] != newest[column]:
+                add_flag(row, f"{flag} ({row[column]})")
+
+
 def compare_runs(paths: list[Path], clean_only: bool = False) -> list[dict]:
     """The rows of the table, with the flags that depend on the other rows.
     clean_only: only runs without flags, compared only with each other."""
@@ -178,7 +218,9 @@ def compare_runs(paths: list[Path], clean_only: bool = False) -> list[dict]:
     if any(r["start"] == "cold" for r in rows):
         for row in rows:
             if row["start"] == "warm":
-                row["flags"] = ", ".join(filter(None, [row["flags"], "mixed-start (warm)"]))
+                add_flag(row, "mixed-start (warm)")
+    flag_different(rows, "ollama", "mixed-version")
+    flag_different(rows, "digest", "mixed-digest", same=lambda row: row["model"])
     if clean_only:
         rows = [r for r in rows if not r["flags"]]
     return rows
