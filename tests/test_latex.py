@@ -219,7 +219,7 @@ def test_edits_in_the_external_editor():
     changed = 0
     for _ in range(600):
         source = REPORT if rng.random() < 0.5 else random_source(rng, 60)
-        document = Document(source, chunker(source))
+        document = Document(source, chunker(source), "tex")
         for item in document.chunks:
             if item.chunk.kind == "text":
                 found = [Suggestion(original=w, replacement=w + "s", category="grammar",
@@ -238,6 +238,7 @@ def test_edits_in_the_external_editor():
             continue
         changed += 1
         new = result.document
+        assert new.doc_format == undo_external_edit(new).document.doc_format == "tex"
         assert new.corrected_text() in (text, text[:-1])
         check_invariants(new.source, [c.chunk for c in new.chunks])
         assert [(c.chunk.start, c.chunk.end) for c in new.chunks if c.chunk.kind == "code"] == \

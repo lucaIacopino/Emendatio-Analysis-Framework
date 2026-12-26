@@ -229,7 +229,7 @@ def main() -> int:
         return chunk_document(text, config["chunking"]["min_words"],
                               config["chunking"]["max_words"], doc_format)
 
-    document = Document(source, chunker(source))
+    document = Document(source, chunker(source), doc_format)
     provider, profile = current_profile(config)
     model = profile["model"]
     analyzer = None

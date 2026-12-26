@@ -17,6 +17,7 @@ from evaluation.gold import load_gold
 from evaluation.metrics import evaluate, format_report, read_run
 from evaluation.runlog import RunLogger, prompt_fingerprint
 from llm.schema import LLMReply
+from ui.summary import summary_rows
 
 SAMPLE = "samples/report_sample.tex"
 GOLD = load_gold("samples/report_sample.gold.toml")
@@ -178,6 +179,10 @@ def test_the_application_never_shows_what_was_discarded(tmp_path, fake_model, mo
     document: Document = seen["document"]
     assert [c.chunk for c in document.chunks] == CHUNKS
     assert len(document.suggestions) == 18
+    words = {row.text for row in summary_rows(document, Structure(TEXT, "tex"))
+             if row.kind == "error"}
+    assert {"This", "Enviroment", "Avarage", "immediatly"} <= words                # D-98
+    assert not any(brace in word for word in words for brace in "{}")
     for sid in document.suggestions:
         document.accept(sid)
     corrected = document.corrected_text()

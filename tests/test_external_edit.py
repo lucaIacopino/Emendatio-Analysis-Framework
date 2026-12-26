@@ -771,3 +771,26 @@ def test_random_edits_are_undone_exactly(seed):
             assert snapshot(document)[3] == expected[3]
             assert [(c.chunk, c.state, c.stale) for c in document.chunks] == \
                 [(chunk, state, stale) for chunk, state, stale, *_ in expected[2]]
+
+
+# --- LaTeX: words that touch a command (D-98) ----------------------------------------------
+def test_a_command_changed_around_a_word_leaves_its_correction():
+    text = "We stop \\emph{immediatly} here."
+    fixes = {"stop \\emph{immediatly} here": "stop \\emph{immediately} here"}
+    document = Document(text, chunk_document(text, 1, 200, "tex"), "tex")
+    analyze(document, 0, fixes)
+    document.accept(0)
+    result = edit(document, "\\emph", "\\textbf")
+    assert result.removed == [] and result.document.suggestions[0].state == "accepted"
+    assert result.document.corrected_text() == "We stop \\textbf{immediately} here."
+    result.document.revert(0)
+    assert result.document.corrected_text() == "We stop \\textbf{immediatly} here."
+
+
+def test_a_quote_with_a_command_stays_whole_if_it_did_not_change():
+    text = "We stop \\emph{immediatly} here, of course."
+    document = Document(text, chunk_document(text, 1, 200, "tex"), "tex")
+    quote = "stop \\emph{immediatly} here"
+    analyze(document, 0, {quote: quote.replace("tly", "tely")})
+    result = edit(document, "course", "necessity")
+    assert originals(result.document) == [quote]

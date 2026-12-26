@@ -254,3 +254,18 @@ def test_a_really_inexact_quote_keeps_the_lines_too():
     assert isinstance(anchor, Anchor) and anchor.outcome == "fuzzy"
     assert corrected(text, found[0].original, found[0].replacement) == \
         "the results\nshow that it works."
+
+
+def test_a_change_next_to_a_command_is_not_about_the_word_after_it():
+    """D-98 in the metrics: "program." is not the word of error #10, "This"."""
+    record = record_of(18, "fuzzy")
+    [chunk] = [c for c in chunk_document(GOLD.text, 40, 200, "tex") if r"\footnote{This" in c.text]
+    found = [sug(r"program.\footnote{This users", r"software.\footnote{This users"),
+             sug(r"program.\footnote{This users", r"program.\footnote{Those users")]
+    [a, b] = anchor_suggestions(chunk.text, found)
+    record["input"]["target"] = chunk.text
+    record["result"]["suggestions"] = [s.model_dump() for s in found]
+    record["anchors"] = [{"suggestion": i, "outcome": x.outcome, "start": a.start, "end": a.end,
+                          "score": 1.0} for i, x in enumerate((a, b))]
+    report = evaluate([record], GOLD)
+    assert (report.suggestions["over_correction"], report.suggestions["wrong"]) == (1, 1)

@@ -216,7 +216,8 @@ def _quotes(document: Document, s: SuggestionItem) -> list[tuple[int, int]]:
     chunk_start = document.chunks[s.chunk_id].chunk.start
     start, end = chunk_start + s.anchor.start, chunk_start + s.anchor.end
     texts = [s.suggestion.replacement] + ([s.edited_text] if s.state == "edited" else [])
-    edits = [effective_edit(start, s.suggestion.original, text) for text in texts]
+    edits = [effective_edit(start, s.suggestion.original, text, document.word_breaks)
+             for text in texts]
     first, last = min(e.start for e in edits), max(e.end for e in edits)
     if first < last:
         return [(start, end), (first, last)]
@@ -419,7 +420,7 @@ def _places(document: Document, kept: set[int], moves: _Moves,
                 chunk_id=i, anchor=replace(s.anchor, start=span[0] - chunk_start,
                                            end=span[1] - chunk_start))
             # it must be the same change at the same place
-            change = new.edit(chunk_start)
+            change = new.edit(chunk_start, document.word_breaks)
             if (change.start - span[0], change.end - span[0], change.text) == \
                     (edit.start - start, edit.end - start, edit.text) \
                     and corrections.get(sid, change.start) == change.start:
@@ -431,7 +432,7 @@ def _places(document: Document, kept: set[int], moves: _Moves,
 def _build(document: Document, source: str, chunks: list[tuple[Chunk, ChunkItem | None]],
            places: dict[int, SuggestionItem]) -> Document:
     """The new Document, with the state that is still valid."""
-    new = Document(source, [chunk for chunk, _ in chunks])
+    new = Document(source, [chunk for chunk, _ in chunks], document.doc_format)
     ids: dict[int, list[int]] = {}
     for item in document.chunks:                            # same order as before
         for sid in item.suggestion_ids:
@@ -525,7 +526,8 @@ def undo_external_edit(document: Document) -> EditResult:
     source = "\n".join(lines)
 
     result = Document(source, [Chunk(i, kind, start, end, source[start:end])
-                               for i, (kind, start, end, _) in enumerate(edit.chunks)])
+                               for i, (kind, start, end, _) in enumerate(edit.chunks)],
+                      document.doc_format)
     for item, (*_, known) in zip(result.chunks, edit.chunks):
         if isinstance(known, _Analysis):
             old, suggestions = known.item, known.suggestions

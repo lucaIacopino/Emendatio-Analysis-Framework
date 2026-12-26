@@ -34,6 +34,10 @@ ChunkState = Literal["pending", "analyzing", "clean", "has_suggestions",
 SuggestionState = Literal["pending", "accepted", "rejected", "edited", "unanchored"]
 APPLIED = ("accepted", "edited")
 
+# Characters that end a word besides white space. In LaTeX a word can touch a command:
+# in "program.\footnote{This" the word to correct is "This" (D-98).
+WORD_BREAKS = {"tex": "{}"}
+
 
 class DocumentError(Exception):
     """An action that is not allowed (e.g. accepting a blocked suggestion)."""
@@ -65,32 +69,35 @@ def _edit_order(edit: Edit) -> tuple[int, int]:
     return edit.start, edit.end
 
 
-def _at_word_boundary(text: str, i: int) -> bool:
-    """True if position i is not inside a word (start, end, or next to whitespace)."""
-    return i <= 0 or i >= len(text) or text[i - 1].isspace() or text[i].isspace()
+def _at_word_boundary(text: str, i: int, breaks: str) -> bool:
+    """True if position i is not inside a word: start, end, or next to white space or to
+    one of `breaks`."""
+    return (i <= 0 or i >= len(text) or text[i - 1].isspace() or text[i].isspace()
+            or text[i - 1] in breaks or text[i] in breaks)
 
 
-def effective_edit(start: int, original: str, replacement: str) -> Edit:
+def effective_edit(start: int, original: str, replacement: str, breaks: str = "") -> Edit:
     """Reduce 'original -> replacement' (original at `start`) to what really changes.
 
     The common beginning and end are removed, but only down to whole words:
     'results shows' -> 'results show' becomes 'shows' -> 'show', not 's' -> ''.
     Working on whole words makes conflicts meaningful (two suggestions that
-    change the same word always conflict) and gives readable highlights.
+    change the same word always conflict) and gives readable highlights. `breaks`
+    are the characters that end a word besides white space (see WORD_BREAKS).
     """
     shortest = min(len(original), len(replacement))
     prefix = 0
     while prefix < shortest and original[prefix] == replacement[prefix]:
         prefix += 1
-    while not (_at_word_boundary(original, prefix)          # back to a word start
-               and _at_word_boundary(replacement, prefix)):
+    while not (_at_word_boundary(original, prefix, breaks)          # back to a word start
+               and _at_word_boundary(replacement, prefix, breaks)):
         prefix -= 1
     suffix = 0
     while (suffix < shortest - prefix
            and original[-1 - suffix] == replacement[-1 - suffix]):
         suffix += 1
-    while not (_at_word_boundary(original, len(original) - suffix)
-               and _at_word_boundary(replacement, len(replacement) - suffix)):
+    while not (_at_word_boundary(original, len(original) - suffix, breaks)
+               and _at_word_boundary(replacement, len(replacement) - suffix, breaks)):
         suffix -= 1
     return Edit(start + prefix, start + len(original) - suffix,
                 replacement[prefix:len(replacement) - suffix])
@@ -112,13 +119,14 @@ class SuggestionItem:
     def anchored(self) -> bool:
         return self.anchor.start is not None
 
-    def edit(self, chunk_start: int) -> Edit | None:
-        """Effective edit in source coordinates (None if not anchored)."""
+    def edit(self, chunk_start: int, breaks: str = "") -> Edit | None:
+        """Effective edit in source coordinates (None if not anchored); `breaks` as in
+        effective_edit."""
         if not self.anchored:
             return None
         start = chunk_start + self.anchor.start
         replacement = self.edited_text if self.state == "edited" else self.suggestion.replacement
-        return effective_edit(start, self.suggestion.original, replacement)
+        return effective_edit(start, self.suggestion.original, replacement, breaks)
 
 
 @dataclass
@@ -142,8 +150,10 @@ class _UndoEntry:
 class Document:
     """All chunks of a source text, their suggestions and the decisions taken."""
 
-    def __init__(self, source: str, chunks: list[Chunk]):
+    def __init__(self, source: str, chunks: list[Chunk], doc_format: str = "md"):
         self.source = source
+        self.doc_format = doc_format
+        self.word_breaks = WORD_BREAKS.get(doc_format, "")
         self.lines = LineIndex(source)      # hard lines: every reference uses them (D-66)
         self.chunks = [ChunkItem(c, "skipped" if c.kind == "code" else "pending")
                        for c in chunks]
@@ -216,14 +226,14 @@ class Document:
         self._after_text_change(chunk_id, text_before)
         return [old.suggestion for old in applied if not old.pinned]
 
-    @staticmethod
-    def _key(suggestion: Suggestion, anchor: Anchor) -> tuple:
+    def _key(self, suggestion: Suggestion, anchor: Anchor) -> tuple:
         """Identity of a suggestion across analyses of the same chunk: the words it
         really changes (D-37) and how. The model may quote more or fewer words
         around them, especially if those words were changed in the editor."""
         if anchor.start is None:
             return suggestion.original, suggestion.replacement
-        edit = effective_edit(anchor.start, suggestion.original, suggestion.replacement)
+        edit = effective_edit(anchor.start, suggestion.original, suggestion.replacement,
+                              self.word_breaks)
         return edit.start, edit.end, edit.text
 
     @staticmethod
@@ -304,7 +314,7 @@ class Document:
 
     # --- conflicts -------------------------------------------------------
     def _edit_of(self, item: SuggestionItem) -> Edit | None:
-        return item.edit(self.chunks[item.chunk_id].chunk.start)
+        return item.edit(self.chunks[item.chunk_id].chunk.start, self.word_breaks)
 
     def _conflicts(self, item: SuggestionItem) -> list[int]:
         """Ids of applied suggestions whose effective edit touches item's one."""

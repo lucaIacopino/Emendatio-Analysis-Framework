@@ -35,6 +35,66 @@ def analyze(doc: Document, chunk_id: int, suggestions: list[Suggestion]) -> list
 
 
 # --- effective edit (Luca's idea) -------------------------------------------
+@pytest.mark.parametrize("original, replacement, word, new, longer", [
+    (r"program.\footnote{This", r"program.\footnote{These", "This", "These",
+     r"program.\footnote{This"),
+    (r"\emph{immediatly}", r"\emph{immediately}", "immediatly", "immediately",
+     r"\emph{immediatly}"),
+    (r"The Enviroment}\label{a}", r"The Environment}\label{a}", "Enviroment", "Environment",
+     r"Enviroment}\label{a}"),
+    (r"\caption{Avarage time}", r"\caption{Average time}", "Avarage", "Average",
+     r"\caption{Avarage"),
+    (r"\caption{time}", r"\caption{The time}", "", "The ", ""),
+    (r"\footnote{was not used.}", r"\footnote{was used.}", "not ", "", "not "),
+    (r"the resluts here", r"the results here", "resluts", "results", "resluts"),
+])
+def test_in_latex_a_word_ends_at_the_braces(original, replacement, word, new, longer):
+    """D-98; in the other formats nothing changes."""
+    text = f"One {original} two."
+    for doc_format, expected in [("tex", word), ("md", longer), ("txt", longer)]:
+        document = Document(text, chunk_document(text, 1, 200, doc_format), doc_format)
+        found = [Suggestion(original=original, replacement=replacement, category="grammar",
+                            severity="error", explanation="e")]
+        document.set_analysis(0, AnalysisResult(has_errors=True, suggestions=found),
+                              anchor_suggestions(document.chunks[0].chunk.text, found), "")
+        edit = document.edit_of(0)
+        if longer:
+            assert text[edit.start:edit.end] == expected
+        if doc_format == "tex":
+            assert edit.text == new
+        document.accept(0)
+        assert document.corrected_text() == text.replace(original, replacement)
+
+
+def test_two_errors_that_touch_the_same_command_do_not_exclude_each_other():
+    text = r"It is a progam.\footnote{Ths is a note.}"
+    found = [Suggestion(original=o, replacement=r, category="spelling", severity="error",
+                        explanation="e")
+             for o, r in [(r"Ths is", "This is"), (r"progam.\footnote{Ths",
+                                                      r"progam.\footnote{This"),
+                          (r"\footnote{Ths is a note.}", r"\footnote{Ths is a remark.}")]]
+    document = Document(text, chunk_document(text, 1, 200, "tex"), "tex")
+    document.set_analysis(0, AnalysisResult(has_errors=True, suggestions=found),
+                          anchor_suggestions(text, found), "")
+    document.accept(2)
+    assert document.blocked_by(0) == document.blocked_by(1) == []
+    document.accept(1)
+    assert document.blocked_by(0) == [1]                    # the same word, twice
+    assert document.corrected_text() == r"It is a progam.\footnote{This is a remark.}"
+
+
+def test_in_latex_the_same_correction_quoted_without_its_command_is_the_same():
+    text = r"We stop \emph{immediatly} here."
+    document = Document(text, chunk_document(text, 1, 200, "tex"), "tex")
+    for original in (r"\emph{immediatly}", "immediatly"):
+        found = [sug(original, original.replace("immediatly", "immediately"))]
+        document.set_analysis(0, AnalysisResult(has_errors=True, suggestions=found),
+                              anchor_suggestions(text, found), "")
+        if original.startswith("\\"):
+            document.accept(0)
+    assert [(s.id, s.state) for s in document.suggestions.values()] == [(0, "accepted")]
+
+
 def test_effective_edit_keeps_only_what_changes():
     # the repeated "the " is removed (the second one: same result as removing the first)
     assert effective_edit(0, "the the proposed", "the proposed") == Edit(4, 8, "")

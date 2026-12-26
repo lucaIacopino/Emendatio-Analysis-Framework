@@ -127,7 +127,7 @@ def evaluate(records: list[dict], gold: Gold, run_name: str = "") -> Report:
         report.warnings.append(f"{unmatched} record(s) whose target is not a chunk of "
                                f"{gold.source_path.name} (other text or chunk size)")
 
-    document = Document(gold.text, chunks)
+    document = Document(gold.text, chunks, config["document"]["format"])
     failed_chunks = []
     counts = Counter()
     for chunk_id, record in sorted(last.items()):
