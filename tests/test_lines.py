@@ -141,3 +141,18 @@ def test_show_chunks_sees_the_text_the_app_sees(tmp_path, monkeypatch, capsys):
         show_chunks.main()
         return capsys.readouterr().out
     assert "\ufeff" not in shown("\ufeff") and shown("\ufeff") == shown("")
+
+
+def test_show_chunks_uses_the_format_of_the_file(tmp_path, monkeypatch, capsys):
+    """D-90: from the extension, or --format."""
+    from scripts import show_chunks
+
+    def shown(name, *options):
+        path = tmp_path / name
+        path.write_text("One.\n\n\\[ x \\]\n", encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["show_chunks", str(path), *options])
+        return show_chunks.main(), capsys.readouterr().out
+    assert "chunk 1 | code" in shown("a.tex")[1] and "code" not in shown("a.md")[1]
+    assert "chunk 1 | code" in shown("a.md", "--format", "tex")[1]
+    code, out = shown("a.docx")
+    assert code == 1 and out.startswith("Error: unsupported format")

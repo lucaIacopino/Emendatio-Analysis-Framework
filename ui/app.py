@@ -100,7 +100,8 @@ class EmendatioApp(App):
         self.summary_style = summary
         self.editor = editor                # external editor: a name, or "auto" (D-76)
         # how the parts changed in the editor are cut again: the same as at the start
-        self.chunker = chunker or (lambda text: chunk_document(text, 40, 200))
+        self.chunker = chunker or (
+            lambda text: chunk_document(text, 40, 200, doc_format))
         self.cursor = 0                     # where the user is, in the reference text
         self.current: int | None = None     # current suggestion id
         self.source_path = source_path      # None: a text without a file, nothing to save
@@ -225,7 +226,8 @@ class EmendatioApp(App):
         for item in self.document.chunks:
             start, text, kind = item.chunk.start, None, "info"
             if item.state == "skipped":
-                text = "code block · not analyzed"
+                text = "not prose · not analyzed" if self.doc_format == "tex" else \
+                    "code block · not analyzed"
             elif item.state == "analyzing":
                 text = "… analyzing"
             elif item.state == "error":

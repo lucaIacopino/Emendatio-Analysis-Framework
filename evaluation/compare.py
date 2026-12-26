@@ -174,7 +174,8 @@ def summarize(path: Path) -> dict:
 
     # contexts: compare each record's context with the original previous chunk
     text_chunks = chunk_document(gold.text, config["chunking"]["min_words"],
-                                 config["chunking"]["max_words"])
+                                 config["chunking"]["max_words"],
+                                 config["document"]["format"])
     original = Document(gold.text, text_chunks)
     by_text = {c.text: c.id for c in text_chunks}
     row["answers"] = answers_fingerprint(records, by_text)

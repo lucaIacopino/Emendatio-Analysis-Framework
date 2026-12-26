@@ -100,7 +100,7 @@ def run_once(config: dict, text: str, label: str, runs_dir: Path,
     """One complete run. Returns (run log, completed); completed is False if a
     problem that would make every chunk fail stopped it."""
     chunks = chunk_document(text, config["chunking"]["min_words"],
-                            config["chunking"]["max_words"])
+                            config["chunking"]["max_words"], config["document"]["format"])
     document = Document(text, chunks)                  # pristine: original contexts
     logger = RunLogger(config, label=label, runs_dir=runs_dir)
     text_chunks = [c for c in chunks if c.kind == "text"]

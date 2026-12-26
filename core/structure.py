@@ -10,8 +10,12 @@ rules, one finder per format:
   `\\subsection` a section. Starred or with a short title, they count the same;
 - plain text and unknown formats: one block, no headings.
 
-Headings inside code (fenced blocks, verbatim, listings) or inside comments
-are not headings.
+Headings inside code (fenced blocks, verbatim, listings), inside comments or in
+the preamble of a LaTeX document are not headings.
+
+The abstract of a LaTeX document (environment `abstract`) is marked, `abstract`:
+it is text like the rest, analysed and corrected, and the document mode will use
+it as context (D-63, D-90).
 
 The sections cover the whole text without overlapping: what comes before the
 first heading is a chapter without title, and what comes between a chapter
@@ -22,6 +26,7 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass
 
+from core import latex
 from core.chunking import code_spans
 from core.lines import LineIndex
 
@@ -95,40 +100,19 @@ def _markdown_headings(source: str) -> list[Heading]:
 
 # --- LaTeX ------------------------------------------------------------------------
 _TEX_HEADING = re.compile(r"\\(chapter|section|subsection)\*?\s*(?:\[[^\]]*\]\s*)?\{")
-_TEX_VERBATIM = re.compile(
-    r"\\begin\{(verbatim\*?|lstlisting|minted|comment)\}.*?(?:\\end\{\1\}|\Z)", re.S)
-_TEX_COMMENT = re.compile(r"(?<!\\)(?:\\\\)*%.*")
-
-
-def latex_verbatim_spans(source: str) -> list[tuple[int, int]]:
-    """(start, end) of the environments whose content is not LaTeX prose."""
-    return [m.span() for m in _TEX_VERBATIM.finditer(source)]
-
-
-def _braced(source: str, start: int) -> str | None:
-    """Content of the braces opened just before `start` (nested braces included)."""
-    depth, i = 1, start
-    while i < len(source):
-        if source[i] == "\\":
-            i += 2                          # an escaped character, e.g. \{
-            continue
-        depth += {"{": 1, "}": -1}.get(source[i], 0)
-        if depth == 0:
-            return source[start:i]
-        i += 1
-    return None
 
 
 def _latex_headings(source: str) -> list[Heading]:
-    hidden = latex_verbatim_spans(source)
-    hidden += [m.span() for m in _TEX_COMMENT.finditer(source)]
+    hidden = [(p.start, p.end) for p in latex.scan(source)
+              if p.kind in ("outside", "verbatim", "comment")]
     found = []                              # (command, title, start)
     for match in _TEX_HEADING.finditer(source):
         if _inside(match.start(), hidden):
             continue
-        title = _braced(source, match.end())
-        if title is None:                   # braces never closed: broken source
+        end = latex.braced_end(source, match.end())
+        if end is None:                     # braces never closed: broken source
             continue
+        title = source[match.end():end - 1]
         line_start = source.rfind("\n", 0, match.start()) + 1
         # a heading written after other text on its line starts where it is
         start = match.start() if source[line_start:match.start()].strip() else line_start
@@ -148,9 +132,11 @@ HEADING_FINDERS = {
 
 
 class Structure:
-    """Chapters and sections of one text."""
+    """Chapters and sections of one text; `abstract` is the (start, end) of its abstract,
+    None if there is none (for now it is looked for in LaTeX only)."""
 
     def __init__(self, source: str, doc_format: str):
+        self.abstract = latex.abstract_span(source) if doc_format == "tex" else None
         finder = HEADING_FINDERS.get(doc_format)
         headings = finder(source) if finder else []
         lines = LineIndex(source)

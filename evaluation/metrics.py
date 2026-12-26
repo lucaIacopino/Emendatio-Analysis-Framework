@@ -110,7 +110,7 @@ def evaluate(records: list[dict], gold: Gold, run_name: str = "") -> Report:
                     prompt_version=records[0].get("prompt_version", ""))
 
     chunks = chunk_document(gold.text, config["chunking"]["min_words"],
-                            config["chunking"]["max_words"])
+                            config["chunking"]["max_words"], config["document"]["format"])
     by_text = {c.text: c.id for c in chunks}
     last: dict[int, dict] = {}
     unmatched = 0

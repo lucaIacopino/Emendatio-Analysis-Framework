@@ -1,4 +1,4 @@
-"""Chunking: split a document into chunks to send to the LLM (see D-26, D-35).
+"""Chunking: split a document into chunks to send to the LLM (see D-26, D-35, D-90).
 
 Rules (D-26):
 - a chunk is made of whole paragraphs; a paragraph within [min, max] words
@@ -8,7 +8,9 @@ Rules (D-26):
 - a paragraph longer than `max` is split at sentence ends; a sentence still
   longer than `max` is split at ';' or ':', and as a last resort between words;
 - fenced code blocks (``` or ~~~) are never sent to the LLM: they become
-  chunks of kind "code", so that the whole document is still covered.
+  chunks of kind "code", so that the whole document is still covered. In LaTeX
+  the same holds for all that is not prose (core/latex.py), and a sentence is
+  never cut inside a group {...} or a formula (D-90).
 
 Every chunk keeps its position in the source (start, end), so that
 corrections can be applied back to the document. Chunks never overlap, are
@@ -17,7 +19,9 @@ in document order, and everything outside them is whitespace.
 
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import Callable, Literal
+
+from core import latex
 
 Kind = Literal["text", "code"]
 
@@ -25,6 +29,9 @@ FENCE = re.compile(r"^\s*(```|~~~)")
 # A sentence ends with . ! ? (optionally followed by closing quotes/brackets),
 # then whitespace, then something that can start a new sentence.
 SENTENCE_END = re.compile(r"[.!?][\"')\]]*\s+(?=[A-Z0-9\"'(\[*_#>-])")
+# In LaTeX a sentence can also end with a group, "...\\footnote{Like this.} Then", and
+# start with a command, "\\emph{Then} ...", or with ``quotation marks''.
+SENTENCE_END_TEX = re.compile(r"[.!?][\"')\]}]*\s+(?=[A-Z0-9\"'(\[`\\-])")
 # Words that end with a dot but do not end a sentence.
 ABBREVIATIONS = {
     "e.g.", "i.e.", "etc.", "et al.", "al.", "vs.", "cf.", "fig.", "figs.",
@@ -110,6 +117,14 @@ def code_spans(source: str) -> list[tuple[int, int]]:
     return [(start, end) for kind, start, end in _blocks(source) if kind == "code"]
 
 
+# format -> function that finds paragraphs and code; the others are as in Markdown
+BLOCK_FINDERS = {"tex": latex.blocks}
+
+
+def _anywhere(position: int) -> bool:
+    return True
+
+
 def _is_abbreviation(text: str, dot_index: int) -> bool:
     """True if the dot at dot_index ends a known abbreviation (e.g. 'Fig.')."""
     before = text[max(0, dot_index - 7):dot_index + 1].lower()
@@ -123,10 +138,14 @@ def _is_list_marker(text: str, dot_index: int) -> bool:
     return text[line_start:dot_index].strip().isdigit()
 
 
-def split_sentences(text: str) -> list[tuple[int, int]]:
-    """(start, end) of each sentence in text (simple rule-based splitter, D-35)."""
+def split_sentences(text: str, doc_format: str = "md",
+                    allowed: Callable[[int], bool] = _anywhere) -> list[tuple[int, int]]:
+    """(start, end) of each sentence in text (simple rule-based splitter, D-35).
+    `allowed` says where the text can be cut."""
     spans, start = [], 0
-    for match in SENTENCE_END.finditer(text):
+    for match in (SENTENCE_END_TEX if doc_format == "tex" else SENTENCE_END).finditer(text):
+        if not allowed(match.end()):
+            continue
         dot = match.start()
         if text[dot] == "." and (_is_abbreviation(text, dot) or _is_list_marker(text, dot)):
             continue
@@ -138,10 +157,14 @@ def split_sentences(text: str) -> list[tuple[int, int]]:
     return [(s, e) for s, e in spans if s < e]
 
 
-def _split_long(text: str, max_words: int) -> list[tuple[int, int]]:
-    """Split a single sentence longer than max_words: at ';'/':', then between words."""
+def _split_long(text: str, max_words: int,
+                allowed: Callable[[int], bool] = _anywhere) -> list[tuple[int, int]]:
+    """Split a single sentence longer than max_words: at ';'/':', then between words.
+    A part that cannot be cut anywhere stays whole, even if it is longer."""
     pieces, start = [], 0
     for match in re.finditer(r"[;:]\s+", text):
+        if not allowed(match.end()):
+            continue
         pieces.append((start, match.start() + 1))
         start = match.end()
     pieces.append((start, len(text)))
@@ -152,32 +175,41 @@ def _split_long(text: str, max_words: int) -> list[tuple[int, int]]:
             result.append((s, e))
             continue
         words = list(re.finditer(r"\S+", text[s:e]))       # last resort
-        for i in range(0, len(words), max_words):
-            group = words[i:i + max_words]
-            result.append((s + group[0].start(), s + group[-1].end()))
+        cuts = [i for i, word in enumerate(words) if allowed(s + word.start())]
+        first = 0
+        while first < len(words):
+            # the longest group that fits, else the shortest one
+            after = [i for i in cuts if i > first] + [len(words)]
+            last = max([i for i in after if i <= first + max_words], default=after[0])
+            result.append((s + words[first].start(), s + words[last - 1].end()))
+            first = last
     return result
 
 
-def _units(source: str, max_words: int) -> list[_Unit]:
+def _units(source: str, max_words: int, doc_format: str) -> list[_Unit]:
     """Blocks turned into units; paragraphs longer than max_words split into sentences."""
     units = []
-    for paragraph, (kind, start, end) in enumerate(_blocks(source)):
+    blocks = BLOCK_FINDERS.get(doc_format, _blocks)(source)
+    for paragraph, (kind, start, end) in enumerate(blocks):
         text = source[start:end]
         if kind == "code" or count_words(text) <= max_words:
             units.append(_Unit(kind, start, end, paragraph, count_words(text)))
             continue
-        for s, e in split_sentences(text):
+        allowed = latex.uncut(text) if doc_format == "tex" else _anywhere
+        for s, e in split_sentences(text, doc_format, allowed):
             sentence = text[s:e]
             spans = [(s, e)] if count_words(sentence) <= max_words else \
-                [(s + a, s + b) for a, b in _split_long(sentence, max_words)]
+                [(s + a, s + b) for a, b in
+                 _split_long(sentence, max_words, lambda i, s=s: allowed(s + i))]
             for a, b in spans:
                 units.append(_Unit("text", start + a, start + b, paragraph,
                                    count_words(text[a:b])))
     return units
 
 
-def chunk_document(source: str, min_words: int, max_words: int) -> list[Chunk]:
-    """Split source into chunks following D-26."""
+def chunk_document(source: str, min_words: int, max_words: int,
+                   doc_format: str = "md") -> list[Chunk]:
+    """Split source into chunks following D-26 (D-90 for LaTeX)."""
     chunks: list[Chunk] = []
     current: list[_Unit] = []
 
@@ -187,7 +219,7 @@ def chunk_document(source: str, min_words: int, max_words: int) -> list[Chunk]:
             chunks.append(Chunk(len(chunks), current[0].kind, start, end, source[start:end]))
             current.clear()
 
-    for unit in _units(source, max_words):
+    for unit in _units(source, max_words, doc_format):
         if unit.kind == "code":
             close()
             current.append(unit)

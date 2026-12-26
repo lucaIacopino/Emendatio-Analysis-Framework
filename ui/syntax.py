@@ -13,7 +13,8 @@ not analysed: "code" and "comment".
 import re
 
 from core.chunking import code_spans
-from core.structure import front_matter_span, latex_verbatim_spans
+from core.latex import scan
+from core.structure import front_matter_span
 
 Span = tuple[int, int, str]
 
@@ -53,7 +54,7 @@ def _markdown(text: str) -> list[Span]:
 
 def _latex(text: str) -> list[Span]:
     return _apply_rules(text, _TEX_RULES) + \
-        [(start, end, "code") for start, end in latex_verbatim_spans(text)]
+        [(p.start, p.end, "code") for p in scan(text) if p.kind == "verbatim"]
 
 
 # format -> function; a format not listed (plain text) has no markup

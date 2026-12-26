@@ -223,7 +223,7 @@ def main() -> int:
 
     def chunker(text: str):
         return chunk_document(text, config["chunking"]["min_words"],
-                              config["chunking"]["max_words"])
+                              config["chunking"]["max_words"], doc_format)
 
     document = Document(source, chunker(source))
     provider, profile = current_profile(config)

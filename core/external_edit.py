@@ -30,7 +30,7 @@ from difflib import SequenceMatcher
 from itertools import accumulate
 from typing import Callable
 
-from core.chunking import Chunk, code_spans
+from core.chunking import Chunk
 from core.current import CurrentText
 from core.document import (APPLIED, ChunkItem, Document, DocumentError, SuggestionItem,
                            effective_edit)
@@ -347,11 +347,13 @@ def _new_chunks(document: Document, source: str, moves: _Moves, words_kept: set[
         if item is not None:
             result.append((item.chunk.kind, start, end, item))
         position = end
-    if [(s, e) for kind, s, e, _ in result if kind == "code"] != code_spans(source):
+    whole = chunker(source)                                 # what is code: the format knows
+    if [(s, e) for kind, s, e, _ in result if kind == "code"] != \
+            [(c.start, c.end) for c in whole if c.kind == "code"]:
         # a code block opened or closed in the editor changes what follows: cut again
         old = {(s, e, item.chunk.kind): item for s, e, item in kept}
         result = [(c.kind, c.start, c.end, old.get((c.start, c.end, c.kind)))
-                  for c in chunker(source)]
+                  for c in whole]
     return [(Chunk(i, kind, s, e, source[s:e]), item)
             for i, (kind, s, e, item) in enumerate(result)]
 
