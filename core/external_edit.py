@@ -418,8 +418,7 @@ def _places(document: Document, kept: set[int], moves: _Moves,
                 _narrowed(s, start - old - s.anchor.start, old + s.anchor.end - end),
                 chunk_id=i, anchor=replace(s.anchor, start=span[0] - chunk_start,
                                            end=span[1] - chunk_start))
-            # it must be the same change (never so for a shorter fuzzy quote, which is
-            # replaced as a whole) at the same place
+            # it must be the same change at the same place
             change = new.edit(chunk_start)
             if (change.start - span[0], change.end - span[0], change.text) == \
                     (edit.start - start, edit.end - start, edit.text) \

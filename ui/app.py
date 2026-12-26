@@ -30,6 +30,7 @@ from core.chunking import chunk_document
 from core.document import Document, DocumentError, save_corrected
 from core.external_edit import (Chunker, EditResult, ExternalEdit, apply_external_edit,
                                 undo_external_edit)
+from core.spaces import on_one_line
 from core.structure import Structure
 from core.textfile import FileStyle
 from llm.analyze import AnalysisError, ProviderError
@@ -457,7 +458,8 @@ class EmendatioApp(App):
             self.current = self.first_suggestion_in(chunk.start, chunk.end)
         self.refresh_all()
         if lost:                                      # D-38: applied, not proposed again
-            changes = "; ".join(f"'{s.original}' → '{s.replacement}'" for s in lost)
+            changes = "; ".join(on_one_line(f"'{s.original}' → '{s.replacement}'")
+                                for s in lost)
             first, last = self.document.chunk_lines(index)
             where = f"Line {first}" if first == last else f"Lines {first}-{last}"
             self.notify(f"{where} analyzed again: {len(lost)} applied correction(s) "
@@ -536,7 +538,8 @@ class EmendatioApp(App):
             if replacement is not None:
                 self._decide(self.document.edit, replacement)
 
-        self.push_screen(EditScreen(s.suggestion.original, s.suggestion.replacement), done)
+        self.push_screen(EditScreen(on_one_line(s.suggestion.original),
+                                    on_one_line(s.suggestion.replacement)), done)
 
     def action_undo(self) -> None:
         """u: the last thing done, a decision or an edit in the external editor (D-79)."""

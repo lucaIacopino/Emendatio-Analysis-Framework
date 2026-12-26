@@ -74,8 +74,8 @@ def test_numbers_are_those_of_the_reference_text():
     assert current.numbers == [1, 2, None, None, 3, 4]      # added lines have no number
     document.accept(sid["three\nfour"])
     current = CurrentText(document)
-    assert current.text == "one\n2a\n2b\n2c\n3 four\n"
-    assert current.numbers == [1, 2, None, None, 3]         # line 4 joined to line 3
+    assert current.text == "one\n2a\n2b\n2c\n3\nfour\n"      # the line break stays (D-97)
+    assert current.numbers == [1, 2, None, None, 3, 4]
 
 
 def test_a_line_added_before_another_does_not_take_its_number():

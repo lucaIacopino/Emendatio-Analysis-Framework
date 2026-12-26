@@ -31,6 +31,7 @@ from textual.strip import Strip
 
 from core.current import CurrentText, Mark
 from core.document import APPLIED, Document
+from core.spaces import on_one_line
 from ui.looks import HIGHLIGHT, SYNTAX
 from ui.syntax import syntax_spans
 from ui.wrap import displayable, wrap_line
@@ -260,7 +261,7 @@ class ReviewView(ScrollView, can_focus=False):
         parts = [change, head, Text(displayable(suggestion.explanation))]
         blockers = self.document.blocked_by(mark.sid)
         if blockers:
-            names = ", ".join(repr(self.document.suggestions[b].suggestion.original)
+            names = ", ".join(repr(on_one_line(self.document.suggestions[b].suggestion.original))
                               for b in blockers)
             parts.append(Text("Blocked: it changes the same words as the accepted suggestion "
                               f"{names}.", self._style("review--error")))

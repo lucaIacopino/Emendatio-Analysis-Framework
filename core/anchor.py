@@ -10,7 +10,9 @@ Every suggestion gets an outcome, recorded for the anchoring-rate metric:
 - "exact":        the original occurs exactly once in the chunk
 - "sequential":   it occurs several times; the first one after the cursor is used
 - "out_of_order": no occurrence after the cursor, but one before it
-- "fuzzy":        no exact occurrence; a close-enough span was found
+- "spacing":      no exact occurrence, but the same words with other white space
+                  between them, e.g. a line break of the file quoted as a space (D-97)
+- "fuzzy":        no such occurrence; a close-enough span was found
 - "not_found":    nothing found: the suggestion cannot be shown
 """
 
@@ -18,9 +20,11 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Literal
 
+from core.spaces import find_words
 from llm.schema import Suggestion
 
-Outcome = Literal["exact", "sequential", "out_of_order", "fuzzy", "not_found"]
+Outcome = Literal["exact", "sequential", "out_of_order", "spacing", "fuzzy",
+                  "not_found"]
 
 
 @dataclass
@@ -78,6 +82,11 @@ def anchor_suggestions(chunk: str, suggestions: list[Suggestion],
             start, outcome, score = after_cursor[0], "sequential", 1.0
         elif positions:
             start, outcome, score = positions[0], "out_of_order", 1.0
+        elif spans := find_words(chunk, original):
+            start, end = next((s for s in spans if s[0] >= cursor), spans[0])
+            anchors.append(Anchor(suggestion, "spacing", start, end))
+            cursor = max(cursor, end)
+            continue
         else:
             match = fuzzy_find(chunk, original, fuzzy_threshold)
             if match is None:

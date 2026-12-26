@@ -76,7 +76,9 @@ def test_the_example_of_the_log():
 
 def test_a_line_joined_to_a_comment_would_disappear():
     text = "One % note\ntwo words."
-    assert reason("note\ntwo", "note two", text) == "changes a comment"
+    assert forbidden_change(text, text.replace("\n", " "), "tex") == "changes a comment"
+    assert reason("note\ntwo", "note 2", text) is None        # the line break stays (D-97)
+    assert reason("note two", "note 2", text) is None
 
 
 def test_a_quote_that_is_not_exact():

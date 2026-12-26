@@ -38,6 +38,7 @@ from pathlib import Path
 from core.anchor import Anchor
 from core.chunking import chunk_document
 from core.document import Document, Edit
+from core.spaces import on_one_line
 from evaluation.gold import Gold, GoldError, InsertedError, load_gold
 from llm.schema import AnalysisResult, Suggestion
 
@@ -199,7 +200,8 @@ def evaluate(records: list[dict], gold: Gold, run_name: str = "") -> Report:
         category[error.category][status.split(" ")[0]] += 1
         report.errors.append({"id": error.id, "fragment": error.fragment,
                               "category": error.category, "status": status,
-                              "suggestion": f"{sug.original} -> {sug.replacement}" if sug else ""})
+                              "suggestion": on_one_line(f"{sug.original} -> {sug.replacement}")
+                              if sug else ""})
 
     text_chunks = [c for c in chunks if c.kind == "text"]
     report.chunks = {"text": len(text_chunks), "analyzed": len(last) - len(failed_chunks),

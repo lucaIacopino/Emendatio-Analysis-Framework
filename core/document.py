@@ -25,6 +25,7 @@ from typing import Literal
 from core.anchor import Anchor
 from core.chunking import Chunk
 from core.lines import LineIndex
+from core.spaces import fitted, keep_spaces, on_one_line
 from core.textfile import FileStyle, write_text_file
 from llm.schema import AnalysisResult, Suggestion
 
@@ -116,11 +117,7 @@ class SuggestionItem:
         if not self.anchored:
             return None
         start = chunk_start + self.anchor.start
-        end = chunk_start + self.anchor.end
         replacement = self.edited_text if self.state == "edited" else self.suggestion.replacement
-        if self.anchor.outcome == "fuzzy":
-            # the text in the chunk differs from `original`: replace the whole span
-            return Edit(start, end, replacement)
         return effective_edit(start, self.suggestion.original, replacement)
 
 
@@ -190,6 +187,8 @@ class Document:
 
         item.suggestion_ids = []
         for suggestion, anchor in zip(result.suggestions, anchors):
+            if anchor.start is not None:        # from here on the quote is the text (D-97)
+                suggestion = fitted(suggestion, item.chunk.text[anchor.start:anchor.end])
             same = previous.get(self._key(suggestion, anchor))
             if same:
                 new = self._same_again(same.pop(0), suggestion, anchor)
@@ -224,8 +223,6 @@ class Document:
         around them, especially if those words were changed in the editor."""
         if anchor.start is None:
             return suggestion.original, suggestion.replacement
-        if anchor.outcome == "fuzzy":
-            return anchor.start, anchor.end, suggestion.replacement
         edit = effective_edit(anchor.start, suggestion.original, suggestion.replacement)
         return edit.start, edit.end, edit.text
 
@@ -249,8 +246,10 @@ class Document:
         self._decide(sid, "rejected")
 
     def edit(self, sid: int, replacement: str) -> None:
-        """Apply a replacement written by the user instead of the model's one."""
-        self._decide(sid, "edited", replacement)
+        """Apply a replacement written by the user instead of the model's one. The user
+        writes it on one line: the line breaks of the text are put back (D-97)."""
+        original = self.suggestions[sid].suggestion.original
+        self._decide(sid, "edited", keep_spaces(original, on_one_line(original), replacement))
 
     def revert(self, sid: int) -> None:
         """Bring any decided suggestion back to pending."""

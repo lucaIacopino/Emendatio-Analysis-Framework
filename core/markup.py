@@ -15,6 +15,7 @@ from difflib import SequenceMatcher
 
 from core.anchor import Anchor
 from core.latex import scan
+from core.spaces import fitted
 
 Part = tuple[str, str]          # what it is, for the reason; its text
 
@@ -65,5 +66,6 @@ def protect_markup(chunk: str, anchors: list[Anchor], doc_format: str) -> None:
     """Mark the anchors of the suggestions that would change the markup of `chunk`."""
     for anchor in anchors:
         if anchor.start is not None:
-            changed = chunk[:anchor.start] + anchor.suggestion.replacement + chunk[anchor.end:]
+            suggestion = fitted(anchor.suggestion, chunk[anchor.start:anchor.end])
+            changed = chunk[:anchor.start] + suggestion.replacement + chunk[anchor.end:]
             anchor.discarded = forbidden_change(chunk, changed, doc_format)
