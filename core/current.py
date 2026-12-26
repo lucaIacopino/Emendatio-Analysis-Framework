@@ -5,7 +5,7 @@ module computes it once per change, together with what is needed to draw it:
 - where every suggestion is in the current text;
 - the conversion of positions between reference text and current text;
 - for every line of the current text, the number of the reference line that
-  starts there (D-66). A correction may add or remove a newline: a line that
+  starts there (D-66). A correction may add lines or remove them: a line that
   exists only in the current text has no number, so the numbers shown are always
   those of the reference text.
 """
@@ -111,8 +111,12 @@ class CurrentText:
         """Reference line that starts where `line` of the current text starts."""
         start = self.lines.start_of(line)
         i = bisect_right(self._new_starts, start) - 1
-        if i >= 0 and self._applied[i].new_start < start < self._applied[i].new_end:
-            return None                             # a newline written by the correction
+        if i >= 0:
+            a = self._applied[i]
+            if a.new_start < start < a.new_end:
+                return None                         # a newline written by the correction
+            if start < a.new_end and self.text[a.new_end - 1] == "\n":
+                return None                         # whole lines added before this one
         position = self.to_reference(start)
         number = self.reference.line_of(position)
         return number if self.reference.start_of(number) == position else None

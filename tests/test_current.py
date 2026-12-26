@@ -78,6 +78,17 @@ def test_numbers_are_those_of_the_reference_text():
     assert current.numbers == [1, 2, None, None, 3]         # line 4 joined to line 3
 
 
+def test_a_line_added_before_another_does_not_take_its_number():
+    document = make("one\ntwo\n", ("one\n", "one\nnew\n"))
+    document.accept(0)
+    current = CurrentText(document)
+    assert current.text == "one\nnew\ntwo\n"
+    assert current.numbers == [1, None, 2]
+    document = make("one\ntwo\n", ("one\ntwo", "one\nnew two"))
+    document.accept(0)
+    assert CurrentText(document).numbers == [1, 2]          # a word added to the line
+
+
 def test_a_number_after_a_removed_line():
     document = make("one\ntwo\nthree\n", ("one\ntwo\nthree", "one\nthree"))
     document.accept(0)
