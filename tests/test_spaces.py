@@ -269,3 +269,35 @@ def test_a_change_next_to_a_command_is_not_about_the_word_after_it():
                           "score": 1.0} for i, x in enumerate((a, b))]
     report = evaluate([record], GOLD)
     assert (report.suggestions["over_correction"], report.suggestions["wrong"]) == (1, 1)
+
+
+def test_every_error_of_the_latex_sample_quoted_on_one_line():
+    """Each with the words around it, up to three lines of the file, as one line."""
+    config = load_config("config/default.toml")
+    config["document"].update(format="tex", language="English")
+    records, wrapped = [], 0
+    for chunk in chunk_document(GOLD.text, 40, 200, "tex"):
+        found = []
+        for error in GOLD.errors:
+            if chunk.kind != "text" or not chunk.start <= error.start < chunk.end:
+                continue
+            start, end = error.start - chunk.start, error.end - chunk.start
+            before, after = chunk.text[:start].split(" ")[-6:], chunk.text[end:].split(" ")[:6]
+            quote = " ".join(before) + chunk.text[start:end] + " ".join(after)
+            wrapped += "\n" in quote
+            right = " ".join(before) + error.expected[0] + " ".join(after)
+            found.append(sug(" ".join(quote.split()), " ".join(right.split())))
+        if not found:
+            continue
+        anchors = anchor_suggestions(chunk.text, found)
+        assert {a.outcome for a in anchors} <= {"exact", "spacing"}
+        protect_markup(chunk.text, anchors, "tex")
+        records.append({
+            "config": config, "provider": "ollama", "model": "m", "prompt_version": "v0.4",
+            "input": {"context": "", "target": chunk.text},
+            "result": {"has_errors": True, "suggestions": [s.model_dump() for s in found]},
+            "anchors": [{"suggestion": i, "outcome": a.outcome, "start": a.start, "end": a.end,
+                         "score": a.score} for i, a in enumerate(anchors)]})
+    assert wrapped >= 10
+    report = evaluate(records, GOLD)
+    assert (report.precision, report.recall) == (1.0, 1.0)
