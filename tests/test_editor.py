@@ -90,7 +90,7 @@ def test_an_editor_that_fails_changes_nothing_and_loses_nothing(fake_editor):
 
 def test_text_that_cannot_be_read(fake_editor):
     fake_editor('printf "\\377" > "$2"')
-    with pytest.raises(EditorError, match="not UTF-8.*still in") as error:
+    with pytest.raises(EditorError, match="nano did not save the text in UTF-8 .*line 1.*still in") as error:
         edit_text("text", 1, "nano")
     assert open(str(error.value).split("still in ")[1], "rb").read() == b"\377"
     fake_editor('rm "$2"')

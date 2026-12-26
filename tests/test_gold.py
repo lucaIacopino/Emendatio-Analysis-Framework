@@ -51,6 +51,13 @@ def test_a_byte_order_mark_does_not_move_the_positions(copy):
     assert len(load_gold(copy / "long_sample.gold.toml").errors) == 17
 
 
+def test_a_text_that_is_not_utf8_is_refused(copy):
+    """D-89: a GoldError like the others, so that the comparison table goes on."""
+    (copy / "long_sample.md").write_bytes("citt\u00e0".encode("cp1252"))
+    with pytest.raises(GoldError, match="long_sample.md' is not saved in UTF-8"):
+        load_gold(copy / "long_sample.gold.toml")
+
+
 def test_a_wrong_position_is_refused(copy):
     gold = copy / "long_sample.gold.toml"
     gold.write_text(gold.read_text(encoding="utf-8").replace("start = 99\nend = 105",

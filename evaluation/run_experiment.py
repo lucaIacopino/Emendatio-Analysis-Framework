@@ -35,7 +35,7 @@ from core.anchor import anchor_suggestions
 from core.chunking import chunk_document
 from core.document import Document
 from core.options import OptionError, resolve_format, resolve_language
-from core.textfile import read_text_file
+from core.textfile import EncodingError, read_text_file
 from evaluation.compare import compare_runs, dirty_kind, format_table
 from evaluation.runlog import RunLogger, git_changes
 from llm.analyze import AnalysisError, ProviderError, analyze, unload_model
@@ -136,7 +136,8 @@ def main(argv=None) -> int:
         return 1
     try:
         config = prepare_config(args)
-    except (OptionError, ProviderConfigError) as error:
+        text, _ = read_text_file(args.file)      # the text the app sees
+    except (OptionError, ProviderConfigError, EncodingError) as error:
         print(f"Error: {error}")
         return 1
 
@@ -154,7 +155,6 @@ def main(argv=None) -> int:
           f"{config['chunking']['min_words']}-{config['chunking']['max_words']} | "
           f"{args.repeat} run(s)")
 
-    text, _ = read_text_file(args.file)          # the text the app sees
     paths, stopped, unloaded = [], False, False
     for number in range(1, args.repeat + 1):
         try:

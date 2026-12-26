@@ -17,7 +17,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core.textfile import read_text_file
+from core.textfile import EncodingError, read_text_file
 
 
 class GoldError(ValueError):
@@ -54,6 +54,8 @@ def load_gold(path: str | Path) -> Gold:
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)
+    except UnicodeDecodeError:
+        raise GoldError(f"the file '{path}' is not saved in UTF-8") from None
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise GoldError(f"cannot read {path}: {error}") from None
     for key in ("source", "source_sha256", "error"):
@@ -62,6 +64,8 @@ def load_gold(path: str | Path) -> Gold:
     source_path = path.parent / data["source"]
     try:
         text, _ = read_text_file(source_path)        # the text the app sees
+    except EncodingError as error:
+        raise GoldError(str(error)) from None
     except OSError as error:
         raise GoldError(f"{path.name}: cannot read its text {source_path}: {error}") from None
     if text_sha256(text) != data["source_sha256"]:

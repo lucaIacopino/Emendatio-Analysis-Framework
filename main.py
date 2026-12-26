@@ -20,7 +20,7 @@ from core.chunking import chunk_document
 from core.document import Document
 from core.options import (OptionError, format_language_table, resolve_format,
                           resolve_language)
-from core.textfile import read_text_file
+from core.textfile import EncodingError, read_text_file
 from evaluation.runlog import RunLogger
 from llm.analyze import AnalysisError, ProviderError, analyze, list_models
 from llm.config import load_config
@@ -199,12 +199,11 @@ def main() -> int:
     if not args.file.is_file():
         print(f"Error: the file '{args.file}' does not exist.")
         return 1
-    source, style = read_text_file(args.file)
-
     try:
         supported = list(load_config(FORMATS_FILE))
         doc_format = resolve_format(args.file, args.format, supported)
-    except OptionError as error:
+        source, style = read_text_file(args.file)
+    except (OptionError, EncodingError) as error:
         print(f"Error: {error}")
         return 1
     language, warning = resolve_language(args.lang, config["document"]["language"],

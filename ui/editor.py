@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from core.textfile import read_text_file, write_text_file
+from core.textfile import EncodingError, read_text_file, write_text_file
 
 # Supported editors and how they start in a terminal. All of them accept
 # "+LINE FILE" to open the file at a line.
@@ -79,10 +79,11 @@ def edit_text(text: str, line: int, name: str, file_name: str = "text.txt") -> s
             edited, _ = read_text_file(path)         # the editor may add a BOM (D-87)
         except FileNotFoundError:
             raise EditorError(f"{name} deleted the temporary file: nothing changed") from None
-        except UnicodeDecodeError:
+        except EncodingError as error:
             keep = True
-            raise EditorError(f"the text saved by {name} is not UTF-8: nothing changed. "
-                              f"It is still in {path}") from None
+            raise EditorError(f"{name} did not save the text in UTF-8 (first wrong character "
+                              f"at line {error.line}): nothing changed. Save it in UTF-8. "
+                              f"What it saved is still in {path}") from None
         if code != 0:                                   # e.g. ":cq" in vim: give up
             keep = edited != text
             raise EditorError(f"{name} ended with an error (code {code}): nothing changed" +

@@ -6,17 +6,18 @@ Run from the repository root:
 """
 
 import argparse
+import sys
 from pathlib import Path
 
 from core.chunking import chunk_document
 from core.lines import LineIndex
-from core.textfile import read_text_file
+from core.textfile import EncodingError, read_text_file
 from llm.config import load_config
 
 CONFIG_FILE = Path(__file__).resolve().parent.parent / "config" / "default.toml"
 
 
-def main() -> None:
+def main() -> int:
     config = load_config(CONFIG_FILE)["chunking"]
     parser = argparse.ArgumentParser(description="Show the chunks of a document.")
     parser.add_argument("file", type=Path)
@@ -24,7 +25,11 @@ def main() -> None:
     parser.add_argument("--max", type=int, default=config["max_words"], dest="max_words")
     args = parser.parse_args()
 
-    source, _ = read_text_file(args.file)
+    try:
+        source, _ = read_text_file(args.file)
+    except EncodingError as error:
+        print(f"Error: {error}")
+        return 1
     chunks = chunk_document(source, args.min_words, args.max_words)
     print(f"{args.file}: {len(chunks)} chunks (min {args.min_words}, max {args.max_words} words)\n")
     lines = LineIndex(source)
@@ -34,7 +39,8 @@ def main() -> None:
               f"| [{c.start}:{c.end}]")
         print(c.text)
         print()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

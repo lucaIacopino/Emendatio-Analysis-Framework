@@ -3,7 +3,7 @@ app, used again."""
 
 import pytest
 
-from core.textfile import BOM, FileStyle, line_ending, read_text_file, write_text_file
+from core.textfile import BOM, EncodingError, FileStyle, line_ending, read_text_file, write_text_file
 
 
 @pytest.mark.parametrize("raw, ending", [
@@ -53,3 +53,20 @@ def test_the_text_is_the_one_read_before(tmp_path):
     for raw in (b"a\r\nb\nc\rd", b"a\r\r\nb\n\rc", b"\r", b"one\xef\xbb\xbftwo\r\n"):
         path.write_bytes(raw)
         assert read_text_file(path)[0] == path.read_text(encoding="utf-8")
+
+
+NOT_UTF8 = {                                    # how the Windows Notepad calls them
+    "ANSI": "perch\u00e9\n".encode("cp1252"),
+    "Unicode": "perch\u00e9\n".encode("utf-16"),
+}
+
+
+@pytest.mark.parametrize("encoding", NOT_UTF8)
+def test_a_file_that_is_not_utf8(tmp_path, encoding):
+    """D-89: the message names the file, the line and what to do; nothing is guessed."""
+    path = tmp_path / "tesi.md"
+    path.write_bytes("citt\u00e0\nsecond line\n".encode() + NOT_UTF8[encoding])
+    with pytest.raises(EncodingError) as error:
+        read_text_file(path)
+    assert f"'{path}' is not saved in UTF-8 (first wrong character at line 3)" in str(error.value)
+    assert "save it with the encoding UTF-8" in str(error.value)
