@@ -6,6 +6,7 @@ language (D-39, D-40), splits the document into chunks and starts the UI.
     python main.py -f thesis.md [--format md|txt|tex] [--lang it|English|...]
     python main.py -f thesis.md --provider gemini --model NAME
     python main.py -f thesis.md --no-analyze      (interface only, no model)
+    python main.py -f thesis.md --log             (also writes a run log in runs/)
     python main.py --list-languages | --list-providers | --list-models [--provider NAME]
 """
 
@@ -29,6 +30,7 @@ from llm.keys import find_api_key, keys_path, needs_key, save_api_key
 from llm.providers import (ProviderConfigError, current_profile, load_user_profiles,
                            profile_names, select_provider)
 from ui.app import Analyzer, EmendatioApp
+from ui.editor import remove_files_on_exit
 from ui.looks import LookError, resolve_look
 from ui.settings import (editor_option, load_user_settings, ui_preferences,
                          user_settings_path, view_options)
@@ -56,6 +58,9 @@ def parse_args() -> argparse.Namespace:
                         help="print the accepted language codes and exit")
     parser.add_argument("--no-analyze", action="store_true",
                         help="open the interface without calling the model")
+    parser.add_argument("--log", action="store_true",
+                        help="write a run log of this session in runs/, for the evaluation "
+                             "(default: no file is written)")
     parser.add_argument("--provider", help="provider profile, e.g. ollama, gemini, openai "
                         "(default: Settings, then config/default.toml)")
     parser.add_argument("--model", help="model name for the provider (see --list-models)")
@@ -127,19 +132,22 @@ def format_provider_table(config: dict) -> str:
     return "\n".join(lines)
 
 
-def make_analyzer(config: dict, logger: RunLogger) -> Analyzer:
-    """analyze() + anchoring + run log, as one function for the UI (U2)."""
+def make_analyzer(config: dict, logger: RunLogger | None = None) -> Analyzer:
+    """analyze() + anchoring, as one function for the UI (U2); and the run log, if the
+    application was started with --log (D-96)."""
     threshold = config["anchoring"]["fuzzy_threshold"]
 
     def analyzer(context: str, target: str):
         try:
             analysis = analyze(config, context, target)
         except AnalysisError as error:
-            logger.log(context, target, error=error, case="app")
+            if logger:
+                logger.log(context, target, error=error, case="app")
             raise
         anchors = anchor_suggestions(target, analysis.result.suggestions, threshold)
         protect_markup(target, anchors, config["document"]["format"])
-        logger.log(context, target, analysis=analysis, anchors=anchors, case="app")
+        if logger:
+            logger.log(context, target, analysis=analysis, anchors=anchors, case="app")
         shown = [a for a in anchors if not a.discarded]              # D-91
         return analysis.result.model_copy(
             update={"suggestions": [a.suggestion for a in shown]}), shown
@@ -232,12 +240,14 @@ def main() -> int:
     document = Document(source, chunker(source), doc_format)
     provider, profile = current_profile(config)
     model = profile["model"]
-    analyzer = None
+    analyzer = logger = None
     if not args.no_analyze:
         if not ensure_api_key(config):
             return 1
-        analyzer = make_analyzer(config, RunLogger(config, label=args.file.stem))
+        logger = RunLogger(config, label=args.file.stem) if args.log else None
+        analyzer = make_analyzer(config, logger)
     line_numbers, summary, editor = choose_view(config)              # D-75, D-76
+    remove_files_on_exit()                                           # D-96
     EmendatioApp(document, doc_format, args.file.name, f"{provider}: {model} · {language}",
                  analyzer=analyzer, look=look.name, mode=mode,
                  line_numbers=line_numbers, summary=summary, editor=editor,
@@ -245,6 +255,8 @@ def main() -> int:
                  source_path=args.file,
                  file_style=style,              # saved as it was (D-84, D-87)
                  config=config).run()           # provider can be changed in Settings
+    if logger and logger.path.exists():
+        print(f"Run log: {logger.path}")
     return 0
 
 

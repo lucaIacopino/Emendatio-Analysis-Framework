@@ -70,7 +70,9 @@ def start(tmp_path, monkeypatch):
         monkeypatch.setattr(main.EmendatioApp, "run", headless)
         monkeypatch.setattr(sys, "argv", ["main.py", *args])
         assert main.main() == 0
-        return loggers[-1].path if loggers else None
+        path = loggers[-1].path if loggers else None
+        loggers.clear()
+        return path
     return run
 
 
@@ -80,12 +82,34 @@ def lines_with_grep(words):
     return [int(row.split(":")[0]) for row in out.stdout.splitlines()]
 
 
-def test_the_name_of_the_file_is_in_the_title_and_in_the_run_log(start):
+def test_the_name_of_the_file_is_in_the_title_and_in_the_run_log(start, capsys):
     """The run log finds its gold standard by this name."""
     async def check(app, pilot):
         assert app.file_label == "long_sample.md" and app.base_title.startswith("long_sample.md")
-    log = start(["-f", SAMPLE], check)
+    log = start(["-f", SAMPLE, "--log"], check)
     assert log.name.endswith("_long_sample.jsonl")
+    assert f"Run log: {log}" in capsys.readouterr().out
+
+
+def test_without_the_option_there_is_no_run_log(start, tmp_path, capsys):
+    """D-96: the same analysis, but no file."""
+    async def check(app, pilot):
+        assert len(app.document.suggestions) == 17
+    assert start(["-f", SAMPLE], check) is None
+    assert not (tmp_path / "runs").exists() and "Run log" not in capsys.readouterr().out
+
+
+def test_an_analysis_that_fails_without_a_run_log(start, monkeypatch):
+    def broken(config, messages, schema):
+        return LLMReply(content="not JSON", thinking=None, metrics={"total_s": 0.0})
+    monkeypatch.setitem(analyze_module.ADAPTERS, "ollama", broken)
+
+    async def check(app, pilot):
+        texts = [c for c in app.document.chunks if c.chunk.kind == "text"]
+        assert texts and all(c.state == "error" for c in texts)
+        assert not any("NoneType" in c.error for c in texts)        # the error of the model
+    assert start(["-f", SAMPLE], check) is None
+    assert start(["-f", SAMPLE, "--log"], check) is not None
 
 
 def test_every_result_is_tied_to_its_line(start):
@@ -153,7 +177,7 @@ def test_a_file_written_on_windows_is_saved_as_it_was(start, tmp_path, mark, end
         await pilot.press("n") if app.current is None else None
         await pilot.press(*"a" * 17)
         assert app.save_now()
-    log = start(["-f", str(source)], check)
+    log = start(["-f", str(source), "--log"], check)
     assert saved.read_bytes() == file_of(expected)
     assert source.read_bytes() == file_of(TEXT)
     sent = [r["input"]["target"] + r["input"]["context"] for r in read_run(log)]
@@ -168,7 +192,7 @@ def test_a_file_written_on_windows_is_saved_as_it_was(start, tmp_path, mark, end
 def test_the_run_log_feeds_the_metrics_as_before(start):
     async def check(app, pilot):
         pass
-    records = read_run(start(["-f", SAMPLE], check))
+    records = read_run(start(["-f", SAMPLE, "--log"], check))
     assert len(records) == 12                           # one per text chunk, code left out
     assert all(r["case"] == "app" and r["error"] is None for r in records)
     report = evaluate(records, GOLD)
@@ -224,7 +248,7 @@ def test_no_analyze_opens_the_text_without_calling_the_model(start):
         assert pane_text(app).startswith("# Energy-Aware Training")
         assert "↻" not in side_text(app) and "reanalyze" not in \
             [action for action, _, _ in app.available()]
-    assert start(["-f", SAMPLE, "--no-analyze"], check) is None  # no run log either
+    assert start(["-f", SAMPLE, "--no-analyze", "--log"], check) is None  # nothing to log
 
 
 def test_the_editor_cuts_the_text_like_the_start(start, monkeypatch):

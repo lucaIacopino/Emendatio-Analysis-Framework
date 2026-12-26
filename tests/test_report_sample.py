@@ -173,7 +173,7 @@ def test_the_application_never_shows_what_was_discarded(tmp_path, fake_model, mo
                 seen["notices"] = {n.text for n in app.notices()}
         asyncio.run(session())
     monkeypatch.setattr(EmendatioApp, "run", run)
-    monkeypatch.setattr("sys.argv", ["main.py", "-f", SAMPLE])
+    monkeypatch.setattr("sys.argv", ["main.py", "-f", SAMPLE, "--log"])
     assert main.main() == 0
 
     document: Document = seen["document"]

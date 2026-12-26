@@ -80,19 +80,21 @@ def test_an_editor_that_fails_changes_nothing_and_loses_nothing(fake_editor):
     fake_editor('echo work > "$2"; exit 1')
     with pytest.raises(EditorError) as error:
         edit_text("text", 1, "nano")
-    path = str(error.value).split("still in ")[1]
+    path = str(error.value).split("closed, from ")[1]
     assert open(path).read() == "work\n"                             # the user's work is kept
+    editor_module.remove_files()                                     # until the end (D-96)
+    assert not os.path.exists(os.path.dirname(path))
     fake_editor("exit 1")
     with pytest.raises(EditorError) as error:
         edit_text("text", 1, "nano")
-    assert "still in" not in str(error.value)
+    assert "can be copied" not in str(error.value) and not editor_module._folders
 
 
 def test_text_that_cannot_be_read(fake_editor):
     fake_editor('printf "\\377" > "$2"')
-    with pytest.raises(EditorError, match="nano did not save the text in UTF-8 .*line 1.*still in") as error:
+    with pytest.raises(EditorError, match="nano did not save the text in UTF-8 .*line 1.*can be copied") as error:
         edit_text("text", 1, "nano")
-    assert open(str(error.value).split("still in ")[1], "rb").read() == b"\377"
+    assert open(str(error.value).split("closed, from ")[1], "rb").read() == b"\377"
     fake_editor('rm "$2"')
     with pytest.raises(EditorError, match="deleted"):
         edit_text("text", 1, "nano")
