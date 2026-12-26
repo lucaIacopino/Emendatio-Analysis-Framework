@@ -3,7 +3,7 @@
 import asyncio
 import os
 import threading
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 import pytest
 
@@ -185,6 +185,29 @@ def test_the_editor_gets_the_current_text_at_the_current_line(session, tmp_path)
         await pilot.press("x")
         assert session.opened[1][1] == 7
     run(check, path=tmp_path / "thesis.md")
+
+
+@pytest.mark.parametrize("error", [EditorError("nano ended with an error (code 1)"),
+                                   OSError("no space left")])
+def test_the_app_takes_the_terminal_back_when_the_editor_fails(session, monkeypatch, error):
+    """Textual resumes only if the block of suspend() ends without an exception."""
+    resumed = []
+
+    @contextmanager
+    def suspend(self):
+        yield
+        resumed.append(True)
+    monkeypatch.setattr(EmendatioApp, "suspend", suspend)
+
+    def fail(text):
+        raise error
+    monkeypatch.setattr(session, "write", staticmethod(fail))
+
+    async def check(app, pilot, analyzer):
+        await pilot.press("x")
+        assert resumed == [True] and app.document.corrected_text() == SOURCE
+        assert app.notes[-1] == f"External editor: {error}."
+    run(check)
 
 
 def test_the_line_is_the_one_of_the_text_in_the_editor(session):

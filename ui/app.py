@@ -612,14 +612,22 @@ class EmendatioApp(App):
         """x: the current text in the external editor, at the current line (D-68)."""
         name = resolve_editor(self.editor)
         line = self.query_one(ReviewView).cursor_line
+        text = problem = None
         try:
             with self.suspend():                # the app waits; the terminal is the editor's
-                text = edit_text(self.document.corrected_text(), line, name, self.editor_file())
+                # An error must not leave this block: Textual would not take the
+                # terminal back, and the app would stay without a screen.
+                try:
+                    text = edit_text(self.document.corrected_text(), line, name,
+                                     self.editor_file())
+                except (EditorError, OSError) as error:
+                    problem = error
         except SuspendNotSupported:
             self.notify("This terminal cannot be left to another program.",
                         severity="error", timeout=6)
-        except (EditorError, OSError) as error:
-            self.notify(f"External editor: {error}.", severity="error", timeout=12)
+            return
+        if problem is not None:
+            self.notify(f"External editor: {problem}.", severity="error", timeout=12)
         else:
             self.text_edited(text, name)
 
