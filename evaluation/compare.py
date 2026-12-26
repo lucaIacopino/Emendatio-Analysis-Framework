@@ -61,8 +61,8 @@ RESULT_PATHS = ("core/", "llm/", "ui/", "evaluation/", "prompts/", "config/", "s
 
 COLUMNS = ["run", "model", "ollama", "digest", "lang", "chunks_cfg", "prompt", "start",
            "answers", "analyzed", "corrected", "detected", "precision", "recall", "f05",
-           "over", "no_change", "leakage", "unanchored", "time_s", "load_s", "net_s",
-           "tokens_in", "tokens_out", "attempts", "flags"]
+           "over", "no_change", "leakage", "unanchored", "markup", "time_s", "load_s",
+           "net_s", "tokens_in", "tokens_out", "attempts", "flags"]
 
 
 SEVERAL = " + "              # between the values of a run that has more than one
@@ -191,6 +191,7 @@ def summarize(path: Path) -> dict:
         "f05": f"{report.f05:.3f}", "over": s["over_correction"],
         "no_change": s["no_change"],
         "leakage": s["context_leakage"], "unanchored": s["unanchored"],
+        "markup": s["markup"],
         "time_s": report.timing["total_s"], "tokens_in": report.timing["prompt_tokens"],
         "tokens_out": report.timing["output_tokens"], "attempts": report.timing["attempts"],
     })

@@ -20,6 +20,8 @@ How a run is compared with the gold (rule agreed with Luca, D-58):
   corrects nothing, but the user would have to read it (D-82);
   a suggestion that could not be anchored is CONTEXT LEAKAGE if its quote is
   in the context (the previous chunk), otherwise UNANCHORED;
+- a suggestion DISCARDED by the application because it would change the markup
+  (D-91) is counted apart: the user never sees it, so it is not in the precision;
 - precision = correct / anchored suggestions (NO CHANGE included); recall = corrected / gold errors;
   F0.5 weights precision more (a corrector that invents errors is worse than
   one that misses some), as usual in grammatical error correction.
@@ -126,20 +128,29 @@ def evaluate(records: list[dict], gold: Gold, run_name: str = "") -> Report:
 
     document = Document(gold.text, chunks)
     failed_chunks = []
+    counts = Counter()
     for chunk_id, record in sorted(last.items()):
         if record.get("result") is None:
             failed_chunks.append(chunk_id)
             continue
         result = AnalysisResult(**record["result"])
+        for a in record["anchors"]:
+            if a.get("discarded"):
+                counts["total"] += 1
+                counts["markup"] += 1
+                sug = result.suggestions[a["suggestion"]]
+                report.others.append({"kind": "markup", "original": sug.original,
+                                      "replacement": sug.replacement, "category": sug.category,
+                                      "reason": a["discarded"]})
         anchors = [Anchor(suggestion=result.suggestions[a["suggestion"]], outcome=a["outcome"],
                           start=a["start"], end=a["end"], score=a["score"])
-                   for a in record["anchors"]]
+                   for a in record["anchors"] if not a.get("discarded")]
+        result.suggestions = [a.suggestion for a in anchors]
         document.set_analysis(chunk_id, result, anchors, record["input"]["context"])
 
     text = gold.text
     targets = {e.id: {_apply(text, e.start, e.end, x) for x in e.expected} for e in gold.errors}
     corrected, detected = {}, {}
-    counts = Counter()
     for sid, item in sorted(document.suggestions.items()):
         sug = item.suggestion
         counts["total"] += 1
@@ -196,7 +207,7 @@ def evaluate(records: list[dict], gold: Gold, run_name: str = "") -> Report:
                      "not_analyzed": len(text_chunks) - len(last)}
     report.suggestions = {k: counts[k] for k in ("total", "anchored", "correct", "wrong",
                                                  "over_correction", "no_change",
-                                                 "context_leakage", "unanchored")}
+                                                 "context_leakage", "unanchored", "markup")}
     report.gold = {"total": len(gold.errors), "corrected": len(corrected),
                    "detected": len(detected), "missed": len(gold.errors) - len(corrected)
                    - len(detected), "in_failed_chunks": len(in_failed)}
@@ -228,7 +239,8 @@ def format_report(report: Report) -> str:
              f"SUGGESTIONS  {s['total']} total | {s['anchored']} anchored: {s['correct']} correct, "
              f"{s['wrong']} wrong, {s['over_correction']} over-corrections, "
              f"{s['no_change']} no change | "
-             f"{s['context_leakage']} context leakage, {s['unanchored']} unanchored",
+             f"{s['context_leakage']} context leakage, {s['unanchored']} unanchored, "
+             f"{s['markup']} discarded (markup)",
              f"precision {report.precision:.3f} | recall {report.recall:.3f} | "
              f"F0.5 {report.f05:.3f}",
              f"time {report.timing['total_s']} s | tokens in {report.timing['prompt_tokens']} "
@@ -244,7 +256,8 @@ def format_report(report: Report) -> str:
     if report.others:
         lines += ["", "other suggestions:"]
         for o in report.others:
-            lines.append(f"  {o['kind']:<16}{o['original'][:45]!r} -> {o['replacement'][:45]!r}")
+            lines.append(f"  {o['kind']:<16}{o['original'][:45]!r} -> {o['replacement'][:45]!r}"
+                         + (f" ({o['reason']})" if o["kind"] == "markup" else ""))
     for warning in report.warnings:
         lines.append(f"warning: {warning}")
     return "\n".join(lines)

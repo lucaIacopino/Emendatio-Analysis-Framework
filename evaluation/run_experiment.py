@@ -34,6 +34,7 @@ from pathlib import Path
 from core.anchor import anchor_suggestions
 from core.chunking import chunk_document
 from core.document import Document
+from core.markup import protect_markup
 from core.options import OptionError, resolve_format, resolve_language
 from core.textfile import EncodingError, read_text_file
 from evaluation.compare import compare_runs, dirty_kind, format_table
@@ -122,9 +123,12 @@ def run_once(config: dict, text: str, label: str, runs_dir: Path,
             print(f"  run {number}/{total} chunk {n}/{len(text_chunks)}: failed ({error})")
             continue
         anchors = anchor_suggestions(chunk.text, analysis.result.suggestions, threshold)
+        protect_markup(chunk.text, anchors, config["document"]["format"])
+        discarded = sum(1 for a in anchors if a.discarded)
         logger.log(context, chunk.text, analysis=analysis, anchors=anchors, case="experiment")
         print(f"  run {number}/{total} chunk {n}/{len(text_chunks)}: "
-              f"{len(analysis.result.suggestions)} suggestions, "
+              f"{len(analysis.result.suggestions)} suggestions"
+              f"{f' ({discarded} discarded: markup)' if discarded else ''}, "
               f"{time.monotonic() - started:.1f} s", flush=True)
     return logger.path, True
 

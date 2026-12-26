@@ -69,9 +69,11 @@ def prompt_fingerprint(doc_format: str) -> str:
 
 
 def anchor_record(index: int, anchor: Anchor) -> dict:
-    """Anchoring outcome of the suggestion at position `index` of the result."""
-    return {"suggestion": index, "outcome": anchor.outcome,
-            "start": anchor.start, "end": anchor.end, "score": round(anchor.score, 4)}
+    """Anchoring outcome of the suggestion at position `index` of the result, and why it
+    was discarded, if it was (D-91)."""
+    record = {"suggestion": index, "outcome": anchor.outcome,
+              "start": anchor.start, "end": anchor.end, "score": round(anchor.score, 4)}
+    return record | ({"discarded": anchor.discarded} if anchor.discarded else {})
 
 
 def first_load_s(record: dict) -> float | None:

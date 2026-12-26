@@ -18,6 +18,7 @@ from pathlib import Path
 from core.anchor import anchor_suggestions
 from core.chunking import chunk_document
 from core.document import Document
+from core.markup import protect_markup
 from core.options import (OptionError, format_language_table, resolve_format,
                           resolve_language)
 from core.textfile import EncodingError, read_text_file
@@ -137,8 +138,11 @@ def make_analyzer(config: dict, logger: RunLogger) -> Analyzer:
             logger.log(context, target, error=error, case="app")
             raise
         anchors = anchor_suggestions(target, analysis.result.suggestions, threshold)
+        protect_markup(target, anchors, config["document"]["format"])
         logger.log(context, target, analysis=analysis, anchors=anchors, case="app")
-        return analysis.result, anchors
+        shown = [a for a in anchors if not a.discarded]              # D-91
+        return analysis.result.model_copy(
+            update={"suggestions": [a.suggestion for a in shown]}), shown
 
     return analyzer
 

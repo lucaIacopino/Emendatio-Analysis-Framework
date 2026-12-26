@@ -32,6 +32,7 @@ class Anchor:
     start: int | None = None     # None when not found
     end: int | None = None
     score: float = 1.0           # similarity for "fuzzy", 1.0 for exact matches
+    discarded: str | None = None  # why it is not proposed (core/markup.py), or None
 
 
 def find_all(text: str, fragment: str) -> list[int]:
