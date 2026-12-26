@@ -10,6 +10,7 @@ anchored. The thesis metrics are computed later from these files only.
 import dataclasses
 import hashlib
 import json
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +24,7 @@ RUNS_DIR = REPO_DIR / "runs"
 # Measured with qwen3.5:9b: more than 6 s when it is loaded, less than 0.01 s when it is not.
 COLD_START_S = 1.0
 PROMPT_FILES = ["system.txt", "user.txt", "formats.toml"]
+EXTRA_RULES = re.compile(r"^extra_rules = '''.*?^'''\n", re.M | re.S)
 
 
 def git_commit() -> str:
@@ -49,11 +51,20 @@ def git_changes() -> list[str]:
         return ["unknown"]
 
 
-def prompt_fingerprint() -> str:
-    """Short hash of the prompt files: changes whenever any prompt text changes."""
+def prompt_fingerprint(doc_format: str) -> str:
+    """Short hash of the prompt files: changes whenever any prompt text changes.
+
+    The `extra_rules` of the other formats are left out (D-92): the model never sees
+    them, and with them a new rule for LaTeX would make the runs on Markdown look as
+    if they had been made with another prompt."""
     digest = hashlib.sha256()
     for name in PROMPT_FILES:
-        digest.update((REPO_DIR / "prompts" / name).read_bytes())
+        text = (REPO_DIR / "prompts" / name).read_text(encoding="utf-8")
+        if name == "formats.toml":
+            tables = re.split(r"(?m)^(?=\[)", text)
+            text = "".join(table if table.startswith(f"[{doc_format}]") else
+                           EXTRA_RULES.sub("", table) for table in tables)
+        digest.update(text.encode("utf-8"))
     return digest.hexdigest()[:12]
 
 
@@ -98,7 +109,7 @@ class RunLogger:
             "git_commit": git_commit(),
             "git_changes": git_changes(),    # what "-dirty" means for this run (D-60)
             "prompt_version": config["prompt"]["version"],
-            "prompt_hash": prompt_fingerprint(),
+            "prompt_hash": prompt_fingerprint(config["document"]["format"]),
             "config": config,          # contains no secrets by design (D-21)
         }
 

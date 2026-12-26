@@ -31,6 +31,10 @@ Every request is **stateless**: system prompt + one user message (context + targ
 - **v0.3 (2026-10-13)** — Explanation length depends on category: 2-3 sentences
   for "semantic", one short sentence otherwise (rule 9, D-18).
 - **v0.4 (2026-10-13)** — Longer explanation extended to "clarity" (rule 9, D-18).
+- **v0.4, LaTeX only (2026-12-26)** — `extra_rules` for `tex` in `formats.toml` (D-92):
+  prose inside commands, symbols that are not errors, labels, sentences interrupted by
+  a formula. The prompt for Markdown and plain text is the same to the letter, so the
+  version does not change; the hash in the run log is new for LaTeX only.
 
 ---
 
@@ -110,7 +114,8 @@ OUTPUT SCHEMA
 
 The readable name and the rules of each format live **only** in
 `prompts/formats.toml` (single source of truth, D-30): one table per format
-code (`md`, `txt`, `tex`), with the keys `name` and `rules`. They are not
+code (`md`, `txt`, `tex`), with the keys `name` and `rules`, and `extra_rules` for
+the rules added later to one format (D-92). They are not
 repeated here, so that documentation and program cannot diverge.
 
 Adding a new format = adding a table to `formats.toml`; no change to the

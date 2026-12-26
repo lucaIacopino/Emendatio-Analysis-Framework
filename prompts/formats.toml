@@ -21,3 +21,9 @@ rules = '- The text has no markup. Preserve line breaks and spacing that are not
 [tex]
 name = "LaTeX"
 rules = '- Leave LaTeX commands, environments, labels, references, citations, comments (%) and math ($...$, \[...\], equation environments) untouched. Only correct the prose.'
+extra_rules = '''
+- The text inside \section, \caption, \emph, \textbf, \textit, \footnote and \item is prose: correct it, and keep the command and its braces as they are.
+- These are correct LaTeX, not errors: ~ (fixed space), -- and --- (dashes), ``...'' (quotation marks), \% \& \_ (escaped characters).
+- Labels, citation keys and file names may look misspelled: never correct them.
+- Displayed formulas, tables and comment lines have been left out: a passage may begin or end in the middle of a sentence. This is not an error.
+'''

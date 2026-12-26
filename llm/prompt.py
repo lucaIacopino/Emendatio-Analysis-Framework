@@ -48,7 +48,10 @@ def build_messages(config: dict, context: str, target: str) -> list[dict]:
     formats = load_config(FORMATS_FILE)
     format_entry = formats[format_code]
     doc_format = format_entry["name"]
-    format_rules = format_entry["rules"]
+    # extra_rules: added to one format after the first runs; see prompt_fingerprint
+    # in evaluation/runlog.py (D-92)
+    extra = format_entry.get("extra_rules", "").strip()
+    format_rules = format_entry["rules"] + (f"\n{extra}" if extra else "")
 
     # D3: fill the placeholders
     system_prompt = fill_placeholders(system_template, {
