@@ -1,0 +1,138 @@
+% Test text for the application: 18 errors are inserted on purpose, see samples/README.md.
+% TODO: chekc the numbers of the last table befor printing.
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\newcommand{\hitrate}{h}
+
+\title{Caching in a Small Web Service}
+\author{A. Student}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report studies how a cache changes the behavior of a small web service.
+We measured the response time and the load on the database with three cache
+sizes, under the same traffic. The results shows that a cache of 64~MB is enough
+for our traffic: the median response time drops from 180 to 45 milliseconds, and
+the database receives far fewer queries.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Web services often answer the same request many times. For example the home page
+of our service is requested thousands of times a day, but its content changes
+only once an hour. Computing it again for every visitor is a waste of time and
+energy, wich a cache can avoid~\cite{smiht2019cache}.
+
+A \emph{cache} keeps the answers that were computed recently and returns them
+without asking the database. The idea is simple, but its effect depends from the
+traffic and from the size of the cache. This report answers two questions. How
+much memory does the cache need. How much work does it save for the database?
+
+Section~\ref{sec:experimants} describes how we measured the service, and
+Section~\ref{sec:resluts} discusses the results.
+
+\section{Experimental Enviroment}
+\label{sec:experimants}
+
+The service runs on a single server with four cores and 8~GB of memory. All the
+components are installed on the same machine, so the network does not effect the
+measurements. The configuration of the cache is short:
+
+\begin{lstlisting}
+cache_size  = 64      # megabytes, chek with the admin
+evict_polcy = "lru"
+\end{lstlisting}
+
+We replayed the traffic of one week, about 1.2 million requests, with three
+sizes of the cache. The measurements follow these rules:
+
+\begin{itemize}
+  \item The cache was emptied before each run, this made the runs comparable.
+  \item Each configuration was measured three times, and we report the median.
+  \item An user that sends more than 100 requests per minute was excluded, because
+        it is probably a program.\footnote{This users are less than 0.1\% of the total.}
+\end{itemize}
+
+For every run we recorded three values: the hit rate , the response time and the
+number of queries. % TODO: add the the memory usage
+The hit rate is defined as
+\begin{equation}
+  \label{eq:hitrte}
+  \hitrate = \frac{n_{\mathrm{hit}}}{n_{\mathrm{tot}}},
+\end{equation}
+where $n_{\mathrm{hit}}$ is the number of requests answered by the cache and
+$n_{\mathrm{tot}}$ is the number of all the requests. With $\hitrate = 0$ the
+cache is useless; with $\hitrate = 1$ the database is never used.
+
+\section{Results}
+\label{sec:resluts}
+
+Figure~\ref{fig:resluts} shows the response time for the three sizes, and
+Table~\ref{tab:sizes} lists all the values. The first 64~MB bring almost all the
+benefit; the last configuration, uses four times the memory for a gain of only
+two points in the hit rate.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.5\textwidth]{example-image}
+  \caption{Avarage response time for each size of the cache.}
+  \label{fig:resluts}
+\end{figure}
+
+\begin{table}[t]
+  \centering
+  \caption{Hit rate, response time and queries for each size of the cache.}
+  \label{tab:sizes}
+  \begin{tabular}{rrrr}
+    \hline
+    Size (MB) & $\hitrate$ & Time (ms) & Queries (thous.) \\
+    \hline
+    0   & 0.00 & 180 & 1200 \\
+    64  & 0.91 & 45  & 108  \\
+    256 & 0.93 & 43  & 84   \\
+    \hline
+  \end{tabular}
+\end{table}
+
+The effect on the database is even clearer. Without a cache, every request
+becomes a query; with 64~MB, only 9\% of the the requests reach the database. A
+higher hit rate therefore increases the load on the database, and the same
+server can answer more visitors.
+
+We also checked that the pages are always up to date. Old copies are removed
+\emph{immediatly} when the content changes, so visitors never see them. This rule
+costs a few extra queries, but it avoids the most common problem of caches: a
+page that is wrong ``only sometimes'' and is therefore hard to debug. The
+documentation at \url{https://example.org/cach-docs} explains the details.
+
+\subsection{Limits of the Measurements}
+
+The traffic comes from one service and from one week---the results may be
+different for other services. The databases size was also constant during the
+experiment, while in a real service it grows with time. Finally, we did not
+measured the energy used by the server, which is the subject of another
+study~\cite{rossi2021enrgy}.
+
+\section{Conclusion}
+
+A small cache is a cheap way to make a web service faster. In our case, 64~MB of
+memory reduced the median response time by 75\% and the queries by 91\%. We
+suggest starting with a small cache, measuring the hit rate, and adding memory
+only if the hit rate is low.
+
+\begin{thebibliography}{9}
+\bibitem{smiht2019cache} J.~Smith. \emph{A First Look at Web Caches}. 2019.
+\bibitem{rossi2021enrgy} M.~Rossi. \emph{Energy Use of Small Servers}. 2021.
+\end{thebibliography}
+
+\end{document}

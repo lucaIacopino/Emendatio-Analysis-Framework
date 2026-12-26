@@ -1,0 +1,182 @@
+# Gold standard of samples/report_sample.tex: the 18 inserted errors (D-57, D-93).
+# TO BE VERIFIED BY LUCA before it is used in the experiments.
+# Read by evaluation/gold.py; the human-readable table is in samples/README.md.
+# Same format as long_sample.gold.toml: positions from the start of the file (0-based,
+# end excluded), narrowed to the words that change; '...' keeps the backslashes.
+
+source = "report_sample.tex"
+source_sha256 = "fabbddb958cdec379e255ee6e286141310badf7d1fb026ec98dc7e02350922e3"   # the text must not change, or positions are wrong
+
+[[error]]
+id = 1
+start = 658
+end = 663
+original = "shows"
+expected = ["show"]
+fragment = "results shows"
+category = "grammar"
+
+[[error]]
+id = 2
+start = 935
+end = 942
+original = "example"
+expected = ["example,"]
+fragment = "For example the home page"
+category = "punctuation"
+note = "comma after the introductory words"
+
+[[error]]
+id = 3
+start = 1122
+end = 1126
+original = "wich"
+expected = ["which"]
+fragment = "energy, wich a cache"
+category = "spelling"
+
+[[error]]
+id = 4
+start = 1319
+end = 1323
+original = "from"
+expected = ["on"]
+fragment = "depends from the"
+category = "grammar"
+
+[[error]]
+id = 5
+start = 1434
+end = 1439
+original = "need."
+expected = ["need?"]
+fragment = "the cache need."
+category = "punctuation"
+note = "it is a question"
+
+[[error]]
+id = 6
+start = 1631
+end = 1641
+original = "Enviroment"
+expected = ["Environment"]
+fragment = "Experimental Enviroment"
+category = "spelling"
+note = 'in the title of a \section'
+
+[[error]]
+id = 7
+start = 1818
+end = 1824
+original = "effect"
+expected = ["affect"]
+fragment = "does not effect the"
+category = "word choice"
+
+[[error]]
+id = 8
+start = 2189
+end = 2203
+original = "run, this made"
+expected = ["run; this made", "run. This made", "run: this made", "run, which made", "run, and this made", "run, making"]
+fragment = "each run, this made the runs"
+category = "punctuation"
+note = "two sentences joined by a comma"
+
+[[error]]
+id = 9
+start = 2312
+end = 2314
+original = "An"
+expected = ["A"]
+fragment = "An user"
+category = "grammar"
+
+[[error]]
+id = 10
+start = 2430
+end = 2434
+original = "This"
+expected = ["These"]
+fragment = "This users are"
+category = "grammar"
+note = 'in a \footnote'
+
+[[error]]
+id = 11
+start = 2539
+end = 2545
+original = "rate ,"
+expected = ["rate,"]
+fragment = "the hit rate , the response"
+category = "punctuation"
+note = "space before the comma"
+
+[[error]]
+id = 12
+start = 3193
+end = 3207
+original = "configuration,"
+expected = ["configuration"]
+fragment = "the last configuration, uses"
+category = "punctuation"
+note = "comma between subject and verb"
+
+[[error]]
+id = 13
+start = 3380
+end = 3387
+original = "Avarage"
+expected = ["Average"]
+fragment = "Avarage response time"
+category = "spelling"
+note = 'in a \caption'
+
+[[error]]
+id = 14
+start = 3949
+end = 3956
+original = "the the"
+expected = ["the"]
+fragment = "of the the requests"
+category = "repetition"
+note = "either \"the\" can be removed"
+
+[[error]]
+id = 15
+start = 4014
+end = 4023
+original = "increases"
+expected = ["reduces", "decreases", "lowers"]
+fragment = "therefore increases the load on the database"
+category = "semantic"
+note = "the text before says that the cache saves queries"
+
+[[error]]
+id = 16
+start = 4174
+end = 4191
+original = '\emph{immediatly}'
+expected = ['\emph{immediately}']
+fragment = '\emph{immediatly}'
+category = "spelling"
+note = 'in an \emph'
+
+[[error]]
+id = 17
+start = 4633
+end = 4642
+original = "databases"
+expected = ["database's", "database"]
+fragment = "The databases size"
+category = "punctuation"
+note = "missing apostrophe"
+
+[[error]]
+id = 18
+start = 4753
+end = 4761
+original = "measured"
+expected = ["measure"]
+fragment = "did not measured"
+category = "grammar"
